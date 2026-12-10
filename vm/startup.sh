@@ -398,6 +398,11 @@ set -s escape-time 10
 set -g prefix C-]
 unbind-key C-b
 bind-key C-] send-prefix
+# Mouse mode lets the wheel scroll the pane's history: without it the
+# terminal turns the wheel into arrow keys, which harnesses read as their
+# input history.
+set -g mouse on
+set -g history-limit 50000
 set -g set-titles on
 set -g set-titles-string '#{?#{==:#{pane_title},#{host}},#S,#T}'
 set -g status-left-length 40
