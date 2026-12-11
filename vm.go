@@ -141,6 +141,9 @@ func (a *App) ensureUp(ctx context.Context) error {
 		}
 		a.say("creating %s (%s, spot) in %s; first boot installs toolchains, about 5 minutes", a.cfg.Name, a.cfg.Machine, a.cfg.Zone)
 		if err := a.createInstance(ctx); err != nil {
+			if a.dedicated != "" && strings.Contains(err.Error(), "QUOTA_EXCEEDED") {
+				return fmt.Errorf("create instance: %w\nspot ls lists the dedicated VMs; spot <harness> <session> runs another harness in an existing session, spot rm --dedicated <id> deletes a VM", err)
+			}
 			return fmt.Errorf("create instance: %w", err)
 		}
 		a.created = true

@@ -33,6 +33,7 @@ const usage = `spot runs coding agents and builds on a shared GCP Spot VM.
   spot up | status                                 start or inspect the VM
   spot down | restart [--force]                    stop, or stop and start, the VM; refuses while a terminal is attached
   spot ssh [cmd]                                   shell on the VM
+  spot ssh <name>                                  shell in the session's worktree, on its dedicated VM if it has one
   spot login claude|codex|agy|opencode             sign a harness in on the VM (once)
   spot sync-config                                 copy the harnesses' settings, instructions and skills to the VM
   spot auth < key.json                             store the service account key in the login Keychain
@@ -325,10 +326,23 @@ func run(ctx context.Context, args []string) (int, error) {
 	case cmd == "status":
 		return 0, a.status(ctx)
 	case cmd == "ssh":
+		session := ""
+		if r, err := currentRepo(); err == nil && len(rest) == 1 && validName.MatchString(rest[0]) {
+			// spot ssh <session> opens a shell in the session's worktree,
+			// on its dedicated VM if it has one.
+			session = rest[0]
+			if id := a.dedicatedID(r, session); id != "" {
+				a.useDedicated(id)
+			}
+			session = fmt.Sprintf("if [ -e %s ]; then cd %s && exec bash -l; fi; ", shellQuote(r.statePath(session)), shellQuote(r.work(session)))
+		}
 		if err := a.ensureUp(ctx); err != nil {
 			return 1, err
 		}
 		remote := shellJoin(rest)
+		if session != "" {
+			remote = session + "exec " + remote
+		}
 		if remote == "" && a.dedicated != "" {
 			// A dedicated VM holds one session: start in its worktree.
 			remote = `cd "$(tmux ls -F '#{session_path}' 2>/dev/null | head -n1)" 2>/dev/null; exec bash -l`

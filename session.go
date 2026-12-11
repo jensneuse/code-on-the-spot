@@ -86,6 +86,11 @@ func (s session) args() []string {
 	return append(slices.Clone(m.flags), s.Args...)
 }
 
+// codexTrusted starts Codex with the worktree trusted: otherwise it asks
+// to trust every new worktree before the session starts. The shell expands
+// $PWD, the worktree, when the command runs.
+const codexTrusted = `codex -c "projects={\"$PWD\"={trust_level=\"trusted\"}}"`
+
 func (s session) command(resume bool) string {
 	args := s.args()
 	if s.Harness == "shell" {
@@ -104,6 +109,9 @@ func (s session) command(resume bool) string {
 		if s.Harness == "claude" {
 			args = append([]string{"--session-id", s.ID}, args...)
 		}
+		if s.Harness == "codex" {
+			return codexTrusted + " " + shellJoin(args)
+		}
 		return shellJoin(append([]string{s.Harness}, args...))
 	}
 	switch s.Harness {
@@ -120,9 +128,9 @@ func (s session) command(resume bool) string {
 		// An adopted conversation has its ID; spot cannot choose one for a
 		// new Codex conversation.
 		if s.ID != "" {
-			return shellJoin(append([]string{"codex", "resume", s.ID}, args...))
+			return codexTrusted + " " + shellJoin(append([]string{"resume", s.ID}, args...))
 		}
-		return shellJoin(append([]string{"codex", "resume", "--last"}, args...))
+		return codexTrusted + " " + shellJoin(append([]string{"resume", "--last"}, args...))
 	default:
 		return shellJoin(append([]string{"agy", "--continue"}, args...))
 	}

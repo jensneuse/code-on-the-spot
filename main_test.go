@@ -25,10 +25,11 @@ func TestSessionCommand(t *testing.T) {
 	assert.Equal(t, `claude --resume 1234 --dangerously-skip-permissions --model 'opus 5'; rc=$?; if [ $rc -gt 0 ] && [ $rc -lt 128 ]; then claude --session-id 1234 --dangerously-skip-permissions --model 'opus 5'; rc=$?; fi; (exit $rc)`, claude.command(true))
 
 	codex := session{Harness: "codex", Args: []string{"-m", "o3"}}
-	assert.Equal(t, `codex --dangerously-bypass-approvals-and-sandbox -m o3`, codex.command(false))
-	assert.Equal(t, `codex resume --last --dangerously-bypass-approvals-and-sandbox -m o3`, codex.command(true))
+	// Codex trusts the worktree, $PWD when the command runs, without asking.
+	assert.Equal(t, `codex -c "projects={\"$PWD\"={trust_level=\"trusted\"}}" --dangerously-bypass-approvals-and-sandbox -m o3`, codex.command(false))
+	assert.Equal(t, `codex -c "projects={\"$PWD\"={trust_level=\"trusted\"}}" resume --last --dangerously-bypass-approvals-and-sandbox -m o3`, codex.command(true))
 	adopted := session{Harness: "codex", ID: "01a00000-0000-7000-8000-000000000001"}
-	assert.Equal(t, `codex resume 01a00000-0000-7000-8000-000000000001 --dangerously-bypass-approvals-and-sandbox`, adopted.command(true))
+	assert.Equal(t, `codex -c "projects={\"$PWD\"={trust_level=\"trusted\"}}" resume 01a00000-0000-7000-8000-000000000001 --dangerously-bypass-approvals-and-sandbox`, adopted.command(true))
 
 	agy := session{Harness: "agy", Args: []string{"--model", "carbon"}}
 	assert.Equal(t, `agy --dangerously-skip-permissions --model carbon`, agy.command(false))
@@ -44,7 +45,7 @@ func TestSessionCommand(t *testing.T) {
 
 	// A mode the user chose replaces yolo mode.
 	assert.Equal(t, `claude --session-id 1 --permission-mode plan`, session{Harness: "claude", ID: "1", Args: []string{"--permission-mode", "plan"}}.command(false))
-	assert.Equal(t, `codex -s read-only`, session{Harness: "codex", Args: []string{"-s", "read-only"}}.command(false))
+	assert.Equal(t, `codex -c "projects={\"$PWD\"={trust_level=\"trusted\"}}" -s read-only`, session{Harness: "codex", Args: []string{"-s", "read-only"}}.command(false))
 	assert.Equal(t, `agy --mode=plan`, session{Harness: "agy", Args: []string{"--mode=plan"}}.command(false))
 }
 

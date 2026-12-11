@@ -57,6 +57,7 @@ spot open <vm-port> [local-port]                 forward a VM port to the Mac an
 spot up | status                                 start or inspect the VM
 spot down | restart [--force]                    stop, or stop and start, the VM; refuses while a terminal is attached
 spot ssh [cmd]                                   shell on the VM
+spot ssh <name>                                  shell in the session's worktree, on its dedicated VM if it has one
 spot login claude|codex|agy|opencode             sign a harness in on the VM (once)
 spot sync-config                                 copy the harnesses' settings, instructions and skills to the VM
 spot auth < key.json                             store the service account key in the login Keychain
@@ -183,7 +184,7 @@ bench                    running    dedicated VM d1a2b3: spot ssh --dedicated d1
 Every other command takes `--dedicated <id>` to work on that VM:
 `spot ssh --dedicated d1a2b3` opens a shell in the session's worktree,
 and `spot status`, `down`, `run`, `open` and `login` work the same way.
-spot remembers which sessions are on which VM (`~/.config/spot/dedicated/`), so `spot attach bench` and `spot rm bench` need no flag.
+spot remembers which sessions are on which VM (`~/.config/spot/dedicated/`), so `spot attach bench`, `spot ssh bench` and `spot rm bench` need no flag.
 Removing the session, by `spot rm` or when the harness exits with everything committed, deletes its VM and data disk.
 `spot rm --dedicated <id>` deletes a VM whose session is gone, with everything on it.
 A dedicated VM that has been stopped for over 7 days is cleaned up, because its disks keep costing money.

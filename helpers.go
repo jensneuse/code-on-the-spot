@@ -33,6 +33,10 @@ func helperHarness(label string) string {
 // startHelper starts cmd (a harness and its arguments) next to the session's
 // own harness, as label or the next free <harness>-<n>, and returns the label.
 func (a *App) startHelper(r repo, name string, s session, label string, cmd []string) (string, error) {
+	if cmd[0] == "codex" {
+		// Codex asks to trust every new folder (codexTrusted).
+		cmd = slices.Concat([]string{"codex", "-c", `projects={"` + r.work(name) + `"={trust_level="trusted"}}`}, cmd[1:])
+	}
 	var env []string
 	for _, v := range a.sessionVars(r, name, session{Harness: cmd[0], Base: s.Base}) {
 		env = append(env, "-e", shellQuote(v))
