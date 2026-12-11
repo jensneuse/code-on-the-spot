@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // A dedicated VM runs one session without neighbours (benchmarks). Every
@@ -86,26 +87,44 @@ func (a *App) dedicatedRecord(r repo, name string) string {
 
 // dedicatedID returns the ID of the session's dedicated VM, or "".
 func (a *App) dedicatedID(r repo, name string) string {
+	id, _ := a.readDedicated(r, name)
+	return id
+}
+
+// readDedicated returns the ID of the session's dedicated VM and the
+// repository's top level on this Mac, into which the cleanup of stale VMs
+// fetches (cleanup.go). Records of older spot versions hold no top level;
+// a command that finds the session from its repository adds it.
+func (a *App) readDedicated(r repo, name string) (id, root string) {
 	data, err := os.ReadFile(a.dedicatedRecord(r, name))
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	if id := strings.TrimSpace(string(data)); validDedicatedID.MatchString(id) {
-		return id
+	id, root, _ = strings.Cut(strings.TrimSpace(string(data)), "\n")
+	if !validDedicatedID.MatchString(id) {
+		id = legacyDedicatedID // older spot versions left the record empty
 	}
-	return legacyDedicatedID // older spot versions left the record empty
+	if root == "" && r.root != "" {
+		a.writeDedicated(r, name, id)
+		root = r.root
+	}
+	return id, root
+}
+
+func (a *App) writeDedicated(r repo, name, id string) {
+	p := a.dedicatedRecord(r, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err == nil {
+		_ = os.WriteFile(p, []byte(id+"\n"+r.root+"\n"), 0o600)
+	}
 }
 
 // markDedicated records the session on the current dedicated VM, or forgets it.
 func (a *App) markDedicated(r repo, name string, on bool) {
-	p := a.dedicatedRecord(r, name)
 	if !on {
-		_ = os.Remove(p)
+		_ = os.Remove(a.dedicatedRecord(r, name))
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err == nil {
-		_ = os.WriteFile(p, []byte(a.dedicated+"\n"), 0o600)
-	}
+	a.writeDedicated(r, name, a.dedicated)
 }
 
 // checkDedicatedName refuses a new session under the name of one that
@@ -117,7 +136,10 @@ func (a *App) checkDedicatedName(r repo, name string) error {
 	return nil
 }
 
-type dedicatedVM struct{ id, status string }
+type dedicatedVM struct {
+	id, status string
+	stopped    time.Time // when a TERMINATED VM stopped
+}
 
 // dedicatedVMs lists the project's dedicated VMs.
 func (a *App) dedicatedVMs(ctx context.Context) ([]dedicatedVM, error) {
@@ -127,11 +149,18 @@ func (a *App) dedicatedVMs(ctx context.Context) ([]dedicatedVM, error) {
 	}
 	var vms []dedicatedVM
 	for _, inst := range list.Items {
+		id, ok := strings.CutPrefix(inst.Name, a.cfg.Name+"-dedicated-")
 		if inst.Name == dedicatedName(a.cfg.Name, legacyDedicatedID) {
-			vms = append(vms, dedicatedVM{legacyDedicatedID, inst.Status})
-		} else if id, ok := strings.CutPrefix(inst.Name, a.cfg.Name+"-dedicated-"); ok && validDedicatedID.MatchString(id) {
-			vms = append(vms, dedicatedVM{id, inst.Status})
+			id, ok = legacyDedicatedID, true
 		}
+		if !ok || !validDedicatedID.MatchString(id) {
+			continue
+		}
+		vm := dedicatedVM{id: id, status: inst.Status}
+		if inst.Status == "TERMINATED" {
+			vm.stopped, _ = time.Parse(time.RFC3339, inst.LastStopTimestamp)
+		}
+		vms = append(vms, vm)
 	}
 	return vms, nil
 }

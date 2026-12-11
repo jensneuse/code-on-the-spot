@@ -186,6 +186,12 @@ and `spot status`, `down`, `run`, `open` and `login` work the same way.
 spot remembers which sessions are on which VM (`~/.config/spot/dedicated/`), so `spot attach bench` and `spot rm bench` need no flag.
 Removing the session, by `spot rm` or when the harness exits with everything committed, deletes its VM and data disk.
 `spot rm --dedicated <id>` deletes a VM whose session is gone, with everything on it.
+A dedicated VM that has been stopped for over 7 days is cleaned up, because its disks keep costing money.
+Once a day a spot command starts a background check that starts each such VM whose session this Mac knows,
+copies the session's commits into local `spot/<name>`, and deletes the VM when nothing is left uncommitted.
+A VM with uncommitted changes is stopped again and checked 7 days later.
+Files ignored by `.gitignore` are deleted with the VM.
+The next spot command prints what the check did.
 The VM is still a Spot VM on a shared host: it removes neighbours among your sessions, not Google's.
 
 ### Harness configuration

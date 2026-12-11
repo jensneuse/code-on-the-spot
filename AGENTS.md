@@ -25,7 +25,7 @@ Start from the Mac's log, then look at the VM the session runs on.
   `msg="iap tunnel dropped, reconnecting"` shows network drops.
 - The shared VM (`spot`) and one dedicated VM per `--dedicated` session (`spot-<id>`, IDs from `spot ls`).
   Every other command takes `--dedicated <id>` to talk to one, for example `spot status --dedicated d1a2b3` or `spot ssh --dedicated d1a2b3`.
-  `~/.config/spot/dedicated/<repo>/<session>` holds the session's VM ID; each VM has its own `ssh_config*`.
+  `~/.config/spot/dedicated/<repo>/<session>` holds the session's VM ID and the repository's top level on the Mac; each VM has its own `ssh_config*`.
 - `spot status` shows the VM, disk, running jobs and tmux sessions.
   `spot ssh tmux ls` lists the sessions; tmux session names are `<repo>-<session>`, and `<repo>-<session>~<harness>-<n>` for harnesses next to its own.
 - On the VM, per repository in `/data/work/<repo>/.spot/`: `<session>.json` (state), `history.jsonl` (starts and removals),
@@ -57,6 +57,7 @@ Start from the Mac's log, then look at the VM the session runs on.
 - `auth.go`, `iap.go`, `keychain_*.go`: the service account key, access tokens and the IAP tunnel.
 - `vm/startup.sh`: the VM's startup script (installs, `spot-term`, `spot-send`, `spot-info`, `spot-exec`, `spot-run`, `spot-idle`, `spot-gc`, `spot-prune`).
 - `dedicated.go`: dedicated VMs, one per `--dedicated` session.
+- `cleanup.go`: the daily background `spot sweep`, which finishes and deletes dedicated VMs stopped for over 7 days.
 - `helpers.go`: harnesses next to a session's own, each its own tmux session `<repo>-<name>~<harness>-<n>`.
 - `iterm.go`: spot's iTerm2 Dynamic Profile (`⌘D`, `⌘⇧D`, `⌘T` open `spot pick`) and the pane records in `~/.config/spot/iterm/`.
 - `log.go`: the rolling log.

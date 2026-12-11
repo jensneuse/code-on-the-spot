@@ -26,6 +26,19 @@ Each entry scores likelihood and impact from 1 to 10.
   From another Mac, `spot ls` shows the VM without its session, and `spot attach <name>` looks on the shared VM;
   `spot attach <name> --dedicated <id>` finds it.
 
+### The stale-VM cleanup can finish a session someone resumes at the same time
+- Where: `cleanup.go` (`cleanStale`)
+- Scores: likelihood 1, impact 5
+- The sweep only touches a dedicated VM stopped for over 7 days, and it takes about two minutes.
+  A `spot attach` of that session during those minutes finds the session finishing, and the VM may be deleted under it.
+  Uncommitted changes still keep the VM.
+
+### Only the Mac that started a dedicated session cleans up its stale VM
+- Where: `cleanup.go` (`dedicatedSession`)
+- Scores: likelihood 2, impact 3
+- The sweep needs the session's record and the repository's top level.
+  A stale VM known only on another Mac, or whose repository moved, stays until `spot rm --dedicated <id>`.
+
 ## Forwarding
 
 ### An attach killed by SIGKILL keeps its forwards while its terminal stays attached

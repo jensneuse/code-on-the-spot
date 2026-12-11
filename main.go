@@ -70,12 +70,21 @@ type App struct {
 	helper     string
 	another    bool
 	itermReady bool // spot's iTerm profile is written (iterm.go)
+	// notices, when set, receives what say prints, for the next command
+	// to show (cleanup.go).
+	notices string
 }
 
 func (a *App) say(format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	logger.Info("say", "msg", msg)
 	fmt.Fprintln(os.Stderr, "spot: "+msg)
+	if a.notices != "" {
+		if f, err := os.OpenFile(a.notices, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+			_, _ = fmt.Fprintln(f, "spot: "+msg)
+			_ = f.Close()
+		}
+	}
 }
 
 func shellQuote(s string) string {
@@ -160,6 +169,12 @@ func run(ctx context.Context, args []string) (int, error) {
 		a.newDedicated = dedicatedID == ""
 	}
 	cmd, rest := args[0], args[1:]
+	if cmd == "sweep" && len(rest) == 0 && !dedicated {
+		// Started by startSweep; not for people.
+		return 0, a.sweepDedicated(ctx)
+	}
+	a.showNotices()
+	a.startSweep()
 
 	switch {
 	case slices.Contains(harnesses, cmd):
