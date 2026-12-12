@@ -271,6 +271,10 @@ is forwarded to the same port on the Mac's `127.0.0.1`,
 and tmux shows a line like `spot: VM port 3000 is at http://localhost:3000`.
 A Mac port that is already taken is reported and retried; `spot open <vm-port> <local-port>` forwards it elsewhere and opens the browser.
 
+On the VM, `gh browse` and other commands that use `BROWSER` open HTTP and HTTPS links in the Mac's default browser through an attached `spot` terminal.
+`BROWSER` defaults to `/usr/local/bin/spot-browser` in VM login shells, and you can set it to another browser.
+After upgrading, the VM installs the helper on its next boot, and the Mac picks up browser forwarding when you reattach with the rebuilt `spot`.
+
 With [cua-driver](https://github.com/trycua/cua) running on the Mac, the agents on the VM can use the Mac's desktop and Chrome like a local agent:
 Claude Code, Codex, agy and opencode on the VM have a `cua-driver` MCP server that talks to the Mac's daemon through the attached terminal's SSH connection.
 spot installs the Mac's cua-driver version on the VM, because the proxy refuses a daemon of another version.
@@ -469,10 +473,12 @@ Nothing on the VM is reachable from the internet.
   Host keys are pinned once per instance: spot reads them from the VM's guest attributes through the authenticated Compute API
   on first contact and connects with `StrictHostKeyChecking yes` and no global known hosts.
 - Connections: short commands share one SSH connection keyed by the instance ID.
-  Every attached terminal has its own SSH master that carries its port forwards and the cua-driver socket;
+  Every attached terminal has its own SSH master that carries its port forwards and the browser and cua-driver sockets;
   detaching stops it, which ends every forwarded stream.
   `spot open` has its own connection and checks that the Mac port is free before it opens the browser.
   Port forwards bind to `127.0.0.1` on the Mac.
+- Browser requests use a socket in the `spot` user's mode 700 `/run/spot` directory on the VM.
+  Any process running as that user can open HTTP and HTTPS links in the Mac's default browser while a terminal is attached.
 - cua-driver: while a terminal is attached, the Mac's daemon socket is forwarded to `/run/spot/cua-<id>.sock`
   and `/run/spot/cua-driver.sock` links to it (mode 600, in the `spot` user's mode 700 `/run/spot`).
   Detaching removes it at once.

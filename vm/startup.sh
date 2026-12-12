@@ -109,7 +109,7 @@ EOF
 systemctl daemon-reload
 systemctl enable --now spot-xvfb.service || echo "spot-xvfb failed to start"
 
-# Remote forwards of the Mac's cua-driver socket replace a stale socket file.
+# Remote forwards of the Mac's sockets replace stale socket files.
 # Connections whose Mac side vanished (sleep, network loss) are dropped
 # after 45 seconds, and with them their forwards into the Mac.
 printf 'StreamLocalBindUnlink yes\nClientAliveInterval 15\nClientAliveCountMax 3\n' > /etc/ssh/sshd_config.d/00-spot.conf
@@ -233,6 +233,40 @@ SPOT_SECRETS=$(printf '%s\n' $spot_names | sort -u | paste -sd' ' -)
 SPOT_SECRETS=${SPOT_SECRETS# }
 if [ -n "$SPOT_SECRETS" ]; then export SPOT_SECRETS; else unset SPOT_SECRETS; fi
 unset spot_repo spot_names spot_f
+EOF
+
+# Browser requests go back through an attached terminal's SSH connection.
+cat > /usr/local/bin/spot-browser <<'EOF'
+#!/usr/bin/python3
+import glob
+import socket
+import sys
+
+if len(sys.argv) != 2:
+    sys.exit("usage: spot-browser <url>")
+url = sys.argv[1].encode()
+if not url or len(url) > 8192 or b"\n" in url or b"\r" in url:
+    sys.exit("spot-browser: invalid web url")
+
+for path in sorted(glob.glob("/run/spot/web-*.sock")):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        conn.settimeout(8)
+        try:
+            conn.connect(path)
+            conn.sendall(url + b"\n")
+            with conn.makefile("rb") as response:
+                reply = response.readline(256)
+        except OSError:
+            continue
+        if reply == b"ok\n":
+            sys.exit(0)
+        if reply:
+            sys.exit("spot-browser: " + reply.decode().rstrip())
+sys.exit("spot-browser: attach a spot terminal on the Mac to open this url")
+EOF
+chmod 755 /usr/local/bin/spot-browser
+cat > /etc/profile.d/spot-browser.sh <<'EOF'
+export BROWSER=${BROWSER:-/usr/local/bin/spot-browser}
 EOF
 
 # Git asks for GitHub credentials with the token the Mac forwards into /run (RAM).
