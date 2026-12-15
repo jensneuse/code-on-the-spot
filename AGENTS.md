@@ -48,6 +48,7 @@ Start from the Mac's log, then look at the VM the session runs on.
 - `adopt.go`, `conversations.go`: `spot adopt`, which moves a conversation and the working tree from the Mac into a new session;
   `conversations.go` knows where each harness keeps its conversations.
 - `drop.go`: the attach's terminal input, which uploads files dropped onto the terminal.
+- `mousegate.go`, `modifiers_*.go`: hand the mouse to the terminal while Command is held, so its own links work.
 - `outbox.go`: downloads what `spot-send` on the VM puts in the session's outbox.
 - `harnessconfig.go`: `spot sync-config`, which copies the harnesses' safe configuration to the VM.
 - `clipboard*.go`: copies images from the Mac's clipboard to the VM's X clipboard (`Xvfb :99`) while attached, for Ctrl-V.
@@ -55,7 +56,7 @@ Start from the Mac's log, then look at the VM the session runs on.
 - `run.go`, `git.go`: `spot run` snapshots and the VM's git mirrors.
 - `vm.go`, `gcp.go`: creating, starting and stopping the VM, SSH config, network and firewall checks.
 - `auth.go`, `iap.go`, `keychain_*.go`: the service account key, access tokens and the IAP tunnel.
-- `vm/startup.sh`: the VM's startup script (installs, `spot-term`, `spot-send`, `spot-info`, `spot-exec`, `spot-run`, `spot-idle`, `spot-gc`, `spot-prune`).
+- `vm/startup.sh`: the VM's startup script (installs, `spot-term`, `spot-send`, `spot-click`, `spot-info`, `spot-exec`, `spot-run`, `spot-idle`, `spot-gc`, `spot-prune`).
 - `dedicated.go`: dedicated VMs, one per `--dedicated` session.
 - `cleanup.go`: the daily background `spot sweep`, which finishes and deletes dedicated VMs stopped for over 7 days.
 - `helpers.go`: harnesses next to a session's own, each its own tmux session `<repo>-<name>~<harness>-<n>`.

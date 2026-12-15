@@ -74,9 +74,15 @@ and attaches your terminal to the harness running in tmux.
 Session names are letters, digits, `-` and `_`; without one, spot uses the date and time.
 Closing the terminal, or `Ctrl-] d`, detaches and leaves the agent running.
 The tmux key is `Ctrl-]`, so `Ctrl-b` reaches Claude Code.
-The mouse wheel scrolls the session's history in tmux, which keeps the last 50,000 lines.
-A drag selects in tmux and copies to the Mac's clipboard (iTerm2 needs Applications in terminal may access clipboard);
-hold Option (iTerm2, Ghostty) or Shift while dragging to use the terminal's own selection.
+The mouse wheel scrolls the session's history, with tmux keeping the last 50,000 lines for programs that leave scrolling to it.
+While you hold Command, the terminal has the mouse as in a local shell, so links underline and Command-click opens them.
+If a link does not underline, move the pointer a little.
+The terminal opens only the first line of a link that a program wrapped, such as agy's sign-in link: click such a link without Command to open all of it.
+Programs that handle the mouse themselves, such as Claude Code and Codex, get clicks without Command.
+Click a file link in Codex's transcript to open the VM file in Codex's preview.
+If the VM was started before mouse mode was enabled, run `spot ssh tmux set-option -g mouse on` to enable clicks and scrolling without restarting it.
+When tmux handles selection, a drag copies to the Mac's clipboard (iTerm2 needs Applications in terminal may access clipboard).
+Hold Option (iTerm2, Ghostty) or Shift while dragging to use the terminal's own selection.
 
 ### Several harnesses in one session
 
@@ -224,6 +230,10 @@ While a terminal is attached, every TCP port from 1024 to 10000 that listens on 
 is forwarded to the same port on the Mac's `127.0.0.1`,
 and tmux shows a line like `spot: VM port 3000 is at http://localhost:3000`.
 A Mac port that is already taken is reported and retried; `spot open <vm-port> <local-port>` forwards it elsewhere and opens the browser.
+
+On the VM, clicks on wrapped links, `gh browse` and other commands that use `BROWSER` open HTTP and HTTPS links in the Mac's default browser through an attached `spot` terminal.
+`BROWSER` defaults to `/usr/local/bin/spot-browser` in VM login shells, and you can set it to another browser.
+After upgrading, the VM installs the helper on its next boot, and the Mac picks up browser forwarding when you reattach with the rebuilt `spot`.
 
 With [cua-driver](https://github.com/trycua/cua) running on the Mac, the agents on the VM can use the Mac's desktop and Chrome like a local agent:
 Claude Code, Codex, agy and opencode on the VM have a `cua-driver` MCP server that talks to the Mac's daemon through the attached terminal's SSH connection.
@@ -416,10 +426,12 @@ Nothing on the VM is reachable from the internet.
   Host keys are pinned once per instance: spot reads them from the VM's guest attributes through the authenticated Compute API
   on first contact and connects with `StrictHostKeyChecking yes` and no global known hosts.
 - Connections: short commands share one SSH connection keyed by the instance ID.
-  Every attached terminal has its own SSH master that carries its port forwards and the cua-driver socket;
+  Every attached terminal has its own SSH master that carries its port forwards and the browser and cua-driver sockets;
   detaching stops it, which ends every forwarded stream.
   `spot open` has its own connection and checks that the Mac port is free before it opens the browser.
   Port forwards bind to `127.0.0.1` on the Mac.
+- Browser requests use a socket in the `spot` user's mode 700 `/run/spot` directory on the VM.
+  Any process running as that user can open HTTP and HTTPS links in the Mac's default browser while a terminal is attached.
 - cua-driver: while a terminal is attached, the Mac's daemon socket is forwarded to `/run/spot/cua-<id>.sock`
   and `/run/spot/cua-driver.sock` links to it (mode 600, in the `spot` user's mode 700 `/run/spot`).
   Detaching removes it at once.

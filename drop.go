@@ -85,7 +85,8 @@ func (a *App) runAttach(ctx context.Context, cmd *exec.Cmd, d dropTarget) error 
 		return err
 	}
 	defer func() { _ = term.Restore(in, old) }()
-	cmd.Stdin = pts
+	gate := &mouseGate{out: cmd.Stdout}
+	cmd.Stdin, cmd.Stdout = pts, gate
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
 	err = cmd.Start()
 	_ = pts.Close()
@@ -96,6 +97,11 @@ func (a *App) runAttach(ctx context.Context, cmd *exec.Cmd, d dropTarget) error 
 	go func() { _, _ = io.Copy(io.Discard, ptm) }()
 
 	done := make(chan struct{})
+	followed := make(chan struct{})
+	go func() {
+		defer close(followed)
+		gate.followCommand(done, mouseModifiers)
+	}()
 	winch := make(chan os.Signal, 1)
 	signal.Notify(winch, syscall.SIGWINCH)
 	defer signal.Stop(winch)
@@ -128,6 +134,8 @@ func (a *App) runAttach(ctx context.Context, cmd *exec.Cmd, d dropTarget) error 
 	}()
 	err = runKilled(ctx, cmd)
 	close(done)
+	// Nothing may reach the terminal after the caller resets it.
+	<-followed
 	return err
 }
 

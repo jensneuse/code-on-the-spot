@@ -214,13 +214,16 @@ curl -fsSL https://cua.ai/driver/install.sh | CUA_DRIVER_RS_VERSION=%[1]s CUA_DR
 	return err
 }
 
-// forwarding is an attach's own SSH master. It owns the cua-driver socket
-// forward and the port forwards; the terminal is a client of it, so
+// forwarding is an attach's own SSH master. It owns the browser, cua-driver
+// and port forwards; the terminal is a client of it, so
 // stopping the master ends every forwarded stream when the terminal detaches.
 type forwarding struct {
-	ctl    string // control socket of the master
-	sock   string // this attach's cua-driver socket on the VM, "" without cua-driver
-	master *exec.Cmd
+	ctl           string // control socket of the master
+	sock          string // this attach's cua-driver socket on the VM, "" without cua-driver
+	master        *exec.Cmd
+	browser       net.Listener
+	browserRemote string
+	stopBrowser   context.CancelFunc
 	// alive is the master's stdin. Its remote command reads until EOF, so
 	// when spot dies, even by SIGKILL, the master's session ends with it.
 	alive io.WriteCloser
@@ -229,6 +232,23 @@ type forwarding struct {
 func (a *App) startForwarding() (*forwarding, error) {
 	f := &forwarding{ctl: filepath.Join(a.dir, fmt.Sprintf("attach-%d", os.Getpid()))}
 	flags := []string{"-M", "-T", "-o", "ControlPath=" + f.ctl, "-o", "ControlPersist=no", "-o", "ExitOnForwardFailure=yes"}
+	browserName := "web-" + newUUID()[:8] + ".sock"
+	browserPath := filepath.Join(a.dir, browserName)
+	browser, err := net.Listen("unix", browserPath)
+	if err != nil {
+		return nil, fmt.Errorf("listen for browser requests: %w", err)
+	}
+	browserCtx, cancel := context.WithCancel(context.Background())
+	f.browser, f.stopBrowser = browser, cancel
+	f.browserRemote = "/run/spot/" + browserName
+	flags = append(flags, "-R", f.browserRemote+":"+browserPath)
+	go serveBrowser(browserCtx, browser, openMacBrowser)
+	started := false
+	defer func() {
+		if !started {
+			f.closeBrowser()
+		}
+	}()
 	local := cuaSocket()
 	if local != "" {
 		// Each attach forwards to its own path and points the harnesses'
@@ -237,7 +257,7 @@ func (a *App) startForwarding() (*forwarding, error) {
 		f.sock = fmt.Sprintf("/run/spot/cua-%s.sock", newUUID()[:8])
 		flags = append(flags, "-R", f.sock+":"+local)
 	}
-	f.master = a.ssh(flags, "cat >/dev/null")
+	f.master = a.ssh(flags, "trap "+shellQuote("rm -f "+f.browserRemote)+" EXIT; cat >/dev/null")
 	var stderr strings.Builder
 	f.master.Stderr = io.MultiWriter(&stderr, logLines("ssh attach master", "ctl", f.ctl))
 	alive, err := f.master.StdinPipe()
@@ -260,6 +280,7 @@ func (a *App) startForwarding() (*forwarding, error) {
 			if f.sock != "" {
 				_ = a.ssh(nil, "ln -sfn "+shellQuote(f.sock)+" "+remoteCuaSocket).Run()
 			}
+			started = true
 			return f, nil
 		}
 	}
@@ -269,19 +290,29 @@ func (a *App) startForwarding() (*forwarding, error) {
 
 // stop ends the master and with it every forward and forwarded stream.
 func (f *forwarding) stop() {
+	f.closeBrowser()
 	_ = f.alive.Close()
 	_ = f.master.Process.Kill()
 	_ = os.Remove(f.ctl)
+}
+
+func (f *forwarding) closeBrowser() {
+	f.stopBrowser()
+	_ = f.browser.Close()
 }
 
 // cleanup is the VM command that removes this attach's socket and, when
 // the harnesses' path pointed at it, points that path at the socket of
 // another attached terminal if one still answers.
 func (f *forwarding) cleanup() string {
-	if f == nil || f.sock == "" {
+	if f == nil {
 		return "true"
 	}
-	return fmt.Sprintf(`rm -f %[1]s
+	removeBrowser := "rm -f " + shellQuote(f.browserRemote) + "\n"
+	if f.sock == "" {
+		return removeBrowser
+	}
+	return removeBrowser + fmt.Sprintf(`rm -f %[1]s
 [ -e %[2]s ] && exit 0
 rm -f %[2]s
 for s in /run/spot/cua-*.sock; do
