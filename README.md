@@ -274,6 +274,7 @@ A Mac port that is already taken is reported and retried; `spot open <vm-port> <
 With [cua-driver](https://github.com/trycua/cua) running on the Mac, the agents on the VM can use the Mac's desktop and Chrome like a local agent:
 Claude Code, Codex, agy and opencode on the VM have a `cua-driver` MCP server that talks to the Mac's daemon through the attached terminal's SSH connection.
 spot installs the Mac's cua-driver version on the VM, because the proxy refuses a daemon of another version.
+The VM has `cosign`, so cua-driver's installer verifies the release's signature as well as its checksum.
 An agent can open the forwarded pages in a separate, driver-owned Chrome profile (`browser_prepare` with `allow_launch: true`) without any grant.
 spot's guidance on the VM (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.config/opencode/AGENTS.md`) tells the agents to use that profile
 and to use your own profile only when a task needs your signed-in sessions.
