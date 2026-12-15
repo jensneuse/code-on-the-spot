@@ -115,6 +115,13 @@ systemctl enable --now spot-xvfb.service || echo "spot-xvfb failed to start"
 printf 'StreamLocalBindUnlink yes\nClientAliveInterval 15\nClientAliveCountMax 3\n' > /etc/ssh/sshd_config.d/00-spot.conf
 systemctl try-reload-or-restart ssh
 
+# cua-driver does not start without libXtst, and spot then reinstalls it on
+# every connect. Outside the install above, so existing VMs get it too.
+if ! dpkg -s libxtst6 >/dev/null 2>&1; then
+  { apt-get update -q &&
+    DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -q --no-install-recommends libxtst6; } || echo "libxtst6 install failed"
+fi
+
 # cua-driver's installer verifies release signatures only when cosign is on
 # PATH. Without cosign it still checks the sha256, so a failure here is not fatal.
 cosignver=v3.1.6
