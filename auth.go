@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -44,14 +45,42 @@ type cachedToken struct {
 // old key during a rotation is never used after it.
 func keyIDFile(cache string) string { return strings.TrimSuffix(cache, ".json") + ".key-id" }
 
-func (k keyTokenSource) Token() (*oauth2.Token, error) {
+// cached returns the cached token, or nil when it is missing, too old or
+// minted from another key than keyID.
+func (k keyTokenSource) cached(keyID []byte) *oauth2.Token {
 	var tok cachedToken
-	keyID, _ := os.ReadFile(keyIDFile(k.cache))
 	if data, err := os.ReadFile(k.cache); err == nil && json.Unmarshal(data, &tok) == nil &&
 		tok.KeyID != "" && tok.KeyID == string(keyID) && time.Until(tok.Expiry) > k.minLife {
-		return &oauth2.Token{AccessToken: tok.AccessToken, Expiry: tok.Expiry}, nil
+		return &oauth2.Token{AccessToken: tok.AccessToken, Expiry: tok.Expiry}
+	}
+	return nil
+}
+
+// fromReplaced lets the spot that replaced this one's binary mint the token
+// into the cache, after the Keychain refused this process with loadErr.
+func (k keyTokenSource) fromReplaced(b spotBinary, loadErr error) (*oauth2.Token, error) {
+	if err := b.run(k.ctx, "token", k.project); err != nil {
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w (%v)", loadErr, err)
+	}
+	keyID, _ := os.ReadFile(keyIDFile(k.cache))
+	if tok := k.cached(keyID); tok != nil {
+		return tok, nil
+	}
+	return nil, loadErr
+}
+
+func (k keyTokenSource) Token() (*oauth2.Token, error) {
+	keyID, _ := os.ReadFile(keyIDFile(k.cache))
+	if tok := k.cached(keyID); tok != nil {
+		return tok, nil
 	}
 	key, err := loadKey(k.project)
+	if errors.Is(err, errKeychainRefused) && self.replaced() {
+		return k.fromReplaced(self, err)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -106,7 +106,11 @@ func keychainError(st C.OSStatus) error {
 	if C.CFStringGetCString(msg, (*C.char)(unsafe.Pointer(&buf[0])), C.CFIndex(len(buf)), C.kCFStringEncodingUTF8) == 0 {
 		return fmt.Errorf("keychain error %d", int(st))
 	}
-	return fmt.Errorf("keychain: %s", C.GoString((*C.char)(unsafe.Pointer(&buf[0]))))
+	text := C.GoString((*C.char)(unsafe.Pointer(&buf[0])))
+	if st == C.errSecAuthFailed || st == C.errSecUserCanceled {
+		return fmt.Errorf("%w: %s", errKeychainRefused, text)
+	}
+	return fmt.Errorf("keychain: %s", text)
 }
 
 func loadKey(project string) ([]byte, error) {

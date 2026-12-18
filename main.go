@@ -158,6 +158,15 @@ func run(ctx context.Context, args []string) (int, error) {
 			return 1, err
 		}
 		return 0, nil
+	case args[0] == "token" && len(args) == 2:
+		// Refreshes the cached token for a spot whose binary was replaced
+		// (replaced.go); not for people.
+		if _, err := newTokenSource(ctx, args[1], dir).Token(); isAuthError(err) {
+			return refusedCode, err
+		} else if err != nil {
+			return 1, err
+		}
+		return 0, nil
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -177,6 +186,10 @@ func run(ctx context.Context, args []string) (int, error) {
 	if cmd == "sweep" && len(rest) == 0 && !dedicated {
 		// Started by startSweep; not for people.
 		return 0, a.sweepDedicated(ctx)
+	}
+	if cmd == "push-secrets" && len(rest) == 1 {
+		// Run by a spot whose binary was replaced (replaced.go); not for people.
+		return 0, a.pushSecrets(rest[0])
 	}
 	a.showNotices()
 	a.startSweep()

@@ -441,6 +441,8 @@ Nothing on the VM is reachable from the internet.
   `security` included, brings up a Keychain prompt. This does not protect against other code running as you that controls
   the `spot` process (it is not built with the hardened runtime).
   A rebuilt `spot` is a different binary to macOS: allow it once with "Always Allow".
+  macOS refuses the Keychain to a `spot` that was already running when its binary was replaced,
+  so a terminal that stays attached across a rebuild runs the new binary to refresh the access token and to send the secrets to the VM.
 - spot mints one-hour access tokens from the key and caches the current one in `~/.config/spot/token-<project>.json` (mode 600).
   A cached token counts only if it came from the key `spot auth` stored last, so a rotation retires the old key's tokens.
 - The SSH ProxyCommand (`spot tunnel`) speaks IAP's TCP tunnel protocol itself, over TLS to `tunnel.cloudproxy.app`.

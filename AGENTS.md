@@ -55,6 +55,7 @@ Start from the Mac's log, then look at the VM the session runs on.
 - `forward.go`: per-attach SSH master, port forwarding, `spot open`, the cua-driver socket.
 - `run.go`, `git.go`: `spot run` snapshots and the VM's git mirrors.
 - `vm.go`, `gcp.go`: creating, starting and stopping the VM, SSH config, network and firewall checks.
+- `replaced.go`: lets the new binary do the Keychain work for a `spot` that was running when it was rebuilt.
 - `auth.go`, `iap.go`, `keychain_*.go`: the service account key, access tokens and the IAP tunnel.
 - `vm/startup.sh`: the VM's startup script (installs, `spot-term`, `spot-send`, `spot-info`, `spot-exec`, `spot-run`, `spot-idle`, `spot-gc`, `spot-prune`).
 - `dedicated.go`: dedicated VMs, one per `--dedicated` session.

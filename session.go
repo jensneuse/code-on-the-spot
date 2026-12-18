@@ -815,7 +815,7 @@ func (a *App) login(harness string) error {
 // isAuthError tells a lost permission or sign-in, which waiting does not
 // fix, from being offline.
 func isAuthError(err error) bool {
-	if errors.Is(err, errNoKey) {
+	if errors.Is(err, errNoKey) || errors.Is(err, errKeychainRefused) {
 		return true
 	}
 	// Google refused the service account key (deleted or disabled).

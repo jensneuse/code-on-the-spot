@@ -96,6 +96,13 @@ func readSecret(in *os.File, name string) (string, error) {
 // file when there are none. Values go through stdin, never the command line.
 func (a *App) pushSecrets(scope string) error {
 	secrets, err := loadSecrets(scope)
+	if errors.Is(err, errKeychainRefused) && self.replaced() {
+		args := []string{"push-secrets", scope}
+		if a.dedicated != "" {
+			args = append(args, "--dedicated", a.dedicated)
+		}
+		return self.run(context.Background(), args...)
+	}
 	if err != nil {
 		return err
 	}
