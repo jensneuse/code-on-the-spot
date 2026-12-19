@@ -21,7 +21,8 @@ import (
 // In iTerm2, spot gives its panes a profile of their own, "spot": the
 // user's profile plus Cmd-D, Cmd-Shift-D and Cmd-T opening a split or a tab
 // that runs spot pick. spot switches a pane to it while attached and back
-// afterwards, so these keys change only in spot's panes.
+// afterwards, so these keys change only in spot's panes. A Cmd-click there
+// goes to spot link, which opens files of the VM (link.go).
 
 const (
 	itermProfile = "spot"
@@ -40,8 +41,8 @@ func inITerm() bool {
 }
 
 // itermProfileJSON is the Dynamic Profile: parent's settings and key
-// bindings, plus spot's three.
-func itermProfileJSON(parent string, parentKeys map[string]any, command string) ([]byte, error) {
+// bindings, plus spot's three and spot link for Cmd-clicks.
+func itermProfileJSON(parent string, parentKeys map[string]any, command, linkCommand string) ([]byte, error) {
 	keys := maps.Clone(parentKeys)
 	if keys == nil {
 		keys = map[string]any{}
@@ -60,7 +61,24 @@ func itermProfileJSON(parent string, parentKeys map[string]any, command string) 
 		"Custom Command":              "Yes",
 		"Command":                     command,
 		"Keyboard Map":                keys,
+		// "raw command" runs for any clicked text, not only for paths that
+		// exist on the Mac. iTerm fills in the pane's ID and the text,
+		// escaped for the shell.
+		"Semantic History": map[string]any{"action": "raw command", "text": linkCommand + ` \(id) \1`},
 	}}}, "", "  ")
+}
+
+// itermProfileParent is the parent's name in a Dynamic Profile spot wrote.
+func itermProfileParent(data []byte) string {
+	var p struct {
+		Profiles []struct {
+			Parent string `json:"Dynamic Profile Parent Name"`
+		}
+	}
+	if json.Unmarshal(data, &p) != nil || len(p.Profiles) == 0 {
+		return ""
+	}
+	return p.Profiles[0].Parent
 }
 
 // itermParentKeys reads the key bindings of the iTerm profile named parent,
@@ -180,16 +198,14 @@ func (a *App) ensureItermProfile() {
 		return
 	}
 	p := filepath.Join(home, "Library", "Application Support", "iTerm2", "DynamicProfiles", "spot.json")
-	old, err := os.ReadFile(p)
+	old, _ := os.ReadFile(p)
 	parent := os.Getenv("ITERM_PROFILE")
 	if parent == itermProfile || parent == "" {
-		if err == nil {
-			return // a pane spot opened; the profile is there
-		}
-		parent = "Default"
+		// A pane spot opened: keep the parent the profile already has.
+		parent = cmp.Or(itermProfileParent(old), "Default")
 	}
 	shell := cmp.Or(os.Getenv("SHELL"), "/bin/zsh")
-	data, err := itermProfileJSON(parent, itermParentKeys(home, parent), shell+` -lc "exec `+shellQuote(a.exe)+` pick"`)
+	data, err := itermProfileJSON(parent, itermParentKeys(home, parent), shell+` -lc "exec `+shellQuote(a.exe)+` pick"`, shellQuote(a.exe)+" link")
 	if err != nil || bytes.Equal(old, data) {
 		return
 	}
@@ -207,7 +223,7 @@ func (a *App) ensureItermProfile() {
 		return
 	}
 	if old == nil {
-		a.say("added the iTerm profile spot: in a spot pane, Cmd-D splits right, Cmd-Shift-D splits below and Cmd-T opens a tab, each asking what to run")
+		a.say("added the iTerm profile spot: in a spot pane, Cmd-D splits right, Cmd-Shift-D splits below and Cmd-T opens a tab, each asking what to run; Cmd-click opens a file of the VM")
 	}
 }
 
@@ -255,17 +271,20 @@ func readPane(dir string) (paneRecord, bool) {
 	return paneRecord{}, false
 }
 
-// itermAttach switches the pane to spot's profile for an attach and
-// returns the function that switches it back.
-func (a *App) itermAttach(r repo, name string) func() {
+// itermAttach switches the pane to spot's profile for an attach, whose SSH
+// master and tmux target the pane's links go through, and returns the
+// function that switches it back.
+func (a *App) itermAttach(r repo, name, ctl, tmux string) func() {
 	if !inITerm() {
 		return func() {}
 	}
 	a.ensureItermProfile()
 	a.recordPane(r, name)
+	forgetLinks := a.recordLinks(r, name, ctl, tmux)
 	fmt.Print("\x1b]1337;SetProfile=" + itermProfile + "\a")
 	orig := os.Getenv("ITERM_PROFILE")
 	return func() {
+		forgetLinks()
 		if orig != "" && orig != itermProfile {
 			fmt.Print("\x1b]1337;SetProfile=" + orig + "\a")
 		}

@@ -161,6 +161,8 @@ You run on a GCP VM that spot manages, in a git worktree of your own session; th
 - To give the user a file ("copy it to the host", "send it to my Mac"), run `spot-send <path>...`:
   it copies each file, and each folder as a zip, to `~/Downloads/spot/<repo>/<session>/` on the user'"'"'s Mac.
   Zip several files into one archive first when the user asks for one.
+- When you want the user to read a file you wrote (a plan, a report), print its path on a line of its own:
+  a Cmd-click on it in their terminal copies the file to their Mac and opens it. They cannot open VM paths any other way.
 - The user may run other harnesses or shells in this same worktree, next to you:
   expect changes you did not make, and do not revert them.
 - API keys and other secrets the user stored with `spot secret` are exported as environment variables;
@@ -231,7 +233,7 @@ cat > /usr/local/bin/spot-term <<'EOF'
 # OSC 7501 support query is answered here, before tmux's device attributes.
 # The harness's last reported state goes to /run/spot/agents/<pane> for the
 # idle watchdog: a harness redraws its screen even while it waits.
-import errno, fcntl, os, pty, select, signal, struct, sys, termios, tty
+import errno, fcntl, os, pty, re, select, signal, struct, sys, termios, tty
 
 ESC = b"\x1b"
 WRAP = (b"7501;", b"9;", b"99;", b"777;")
@@ -240,6 +242,14 @@ QUERY = b"7501;?"
 
 def wrap(seq):
     return ESC + b"Ptmux;" + seq.replace(ESC, ESC + ESC) + ESC + b"\\"
+
+
+def file_link(seq):
+    """Makes a link to a file (OSC 8) one that iTerm2 hands to spot link:
+    without a host, which iTerm2 would ask to copy from with scp, and with a
+    fragment, without which macOS looks for the file on the Mac."""
+    m = re.fullmatch(rb"(\x1b\]8;[^;]*;file://)[^/]*(/[^#\x07\x1b]*)(#[^\x07\x1b]*)?(\x07|\x1b\\)", seq)
+    return m[1] + m[2] + (m[3] or b"#spot") + m[4] if m else seq
 
 
 def osc_end(buf, i):
@@ -303,6 +313,8 @@ def filter_out(buf, answer, report):
             if body.startswith(b"7501;state="):
                 report(body[len(b"7501;state="):].split(b":")[0].rstrip(b"\x07\x1b\\"))
             out += wrap(seq)
+        elif kind == ord("]") and body.startswith(b"8;"):
+            out += file_link(seq)
         else:
             out += seq
         i = end

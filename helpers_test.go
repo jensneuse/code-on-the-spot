@@ -40,7 +40,7 @@ func TestPaneKeys(t *testing.T) {
 
 func TestItermProfile(t *testing.T) {
 	parent := map[string]any{"0xf702-0x280000": map[string]any{"Action": float64(10), "Text": "b"}}
-	data, err := itermProfileJSON("Default", parent, `/bin/zsh -lc "exec /bin/spot pick"`)
+	data, err := itermProfileJSON("Default", parent, `/bin/zsh -lc "exec /bin/spot pick"`, "/bin/spot link")
 	require.NoError(t, err)
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(data, &got))
@@ -58,7 +58,9 @@ func TestItermProfile(t *testing.T) {
 			"0x64-0x120000":   bind(28),
 			"0x44-0x120000":   bind(28),
 		},
+		"Semantic History": map[string]any{"action": "raw command", "text": `/bin/spot link \(id) \1`},
 	}}}, got)
+	assert.Equal(t, "Default", itermProfileParent(data))
 	// The parent's map is not changed.
 	assert.Equal(t, 1, len(parent))
 }

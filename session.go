@@ -418,7 +418,7 @@ func (a *App) attachLoop(ctx context.Context, r repo, name string) error {
 			go a.syncClipboard(fwdCtx, fwd.ctl)
 			// A closed terminal or SIGTERM cancels ctx; end the attach so the
 			// cleanup below still runs.
-			restoreProfile := a.itermAttach(r, name)
+			restoreProfile := a.itermAttach(r, name, fwd.ctl, tmux)
 			err = a.runAttach(ctx, attach, dropTarget{ctl: fwd.ctl, dir: r.uploadsDir(name), tmux: tmux})
 			restoreProfile()
 			stopForwarding()

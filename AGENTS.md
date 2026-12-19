@@ -30,6 +30,7 @@ Start from the Mac's log, then look at the VM the session runs on.
   `spot ssh tmux ls` lists the sessions; tmux session names are `<repo>-<session>`, and `<repo>-<session>~<harness>-<n>` for harnesses next to its own.
 - On the VM, per repository in `/data/work/<repo>/.spot/`: `<session>.json` (state), `history.jsonl` (starts and removals),
   `.exit`, `.finishing` and `.stopped` markers, `uploads/` and `outbox/`.
+  `msg="link opened"` in the Mac's log records each ⌘-clicked file, and `cmd=link` lines show what iTerm passed.
   `msg="outbox download"` in the Mac's log records each file that arrived.
   `spot-info <repo>` prints the sessions with their conversation IDs and transcripts.
 - `/run/spot/agents/<pane>` holds each harness's reported state (`working` or `idle`), which the idle watchdog reads.
@@ -49,6 +50,7 @@ Start from the Mac's log, then look at the VM the session runs on.
   `conversations.go` knows where each harness keeps its conversations.
 - `drop.go`: the attach's terminal input, which uploads files dropped onto the terminal.
 - `outbox.go`: downloads what `spot-send` on the VM puts in the session's outbox.
+- `link.go`: `spot link`, which iTerm runs for a ⌘-click in a spot pane; it copies the clicked VM file to the Mac and opens it.
 - `secrets.go`: `spot secret`, global and per-repository API keys in the Keychain that reach the VM's RAM on every connect.
 - `harnessconfig.go`: `spot sync-config`, which copies the harnesses' safe configuration to the VM.
 - `clipboard*.go`: copies images from the Mac's clipboard to the VM's X clipboard (`Xvfb :99`) while attached, for Ctrl-V.
@@ -61,7 +63,7 @@ Start from the Mac's log, then look at the VM the session runs on.
 - `dedicated.go`: dedicated VMs, one per `--dedicated` session.
 - `cleanup.go`: the daily background `spot sweep`, which finishes and deletes dedicated VMs stopped for over 7 days.
 - `helpers.go`: harnesses next to a session's own, each its own tmux session `<repo>-<name>~<harness>-<n>`.
-- `iterm.go`: spot's iTerm2 Dynamic Profile (`⌘D`, `⌘⇧D`, `⌘T` open `spot pick`) and the pane records in `~/.config/spot/iterm/`.
+- `iterm.go`: spot's iTerm2 Dynamic Profile (`⌘D`, `⌘⇧D`, `⌘T` open `spot pick`) its ⌘-click command, and the pane records in `~/.config/spot/iterm/`.
 - `log.go`: the rolling log.
 - `budgetguard/`: the budget guard Cloud Run function, a module of its own.
 

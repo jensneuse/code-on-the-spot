@@ -136,9 +136,14 @@ func run(ctx context.Context, args []string) (int, error) {
 	if len(args) == 1 && args[0] == "pick" {
 		return runPick(ctx, dir)
 	}
-	args, dedicated, dedicatedID, err := cutDedicated(args)
-	if err != nil {
-		return 2, err
+	// The clicked text is no flag, whatever it says.
+	isLink := len(args) == 3 && args[0] == "link"
+	var dedicated bool
+	var dedicatedID string
+	if !isLink {
+		if args, dedicated, dedicatedID, err = cutDedicated(args); err != nil {
+			return 2, err
+		}
 	}
 	if len(args) == 0 {
 		fmt.Fprint(os.Stderr, usage)
@@ -171,6 +176,14 @@ func run(ctx context.Context, args []string) (int, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return 1, err
+	}
+	if isLink {
+		// Run by iTerm for a Cmd-click in a spot pane (link.go); not for people.
+		a := &App{cfg: cfg, dir: dir, sshConfig: filepath.Join(dir, "ssh_config"), exe: exe}
+		if err := a.link(args[1], args[2]); err != nil {
+			return 1, err
+		}
+		return 0, nil
 	}
 	gce, err := newCompute(ctx, cfg, dir)
 	if err != nil {

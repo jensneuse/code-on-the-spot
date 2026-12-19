@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -75,7 +74,7 @@ func (a *App) pollOutbox(ctx context.Context, ctl, tmuxTarget string, r repo, na
 			}
 			logger.Info("outbox download", "file", f, "path", p)
 			a.notice(ctl, tmuxTarget, "spot: "+f+" is on the Mac at "+p)
-			_ = exec.Command("osascript", "-e", "on run argv\ndisplay notification (item 1 of argv) with title \"spot\"\nend run", f+" arrived in Downloads").Run()
+			notify(f + " arrived in Downloads")
 		}
 	}
 }

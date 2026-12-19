@@ -91,7 +91,7 @@ The session finishes when the last of them quits.
 After the VM restarts, the session's own harness resumes its conversation, and the others start new ones when reattached.
 
 In iTerm2 this is built in.
-While attached, a spot pane uses spot's iTerm profile `spot` (your profile with three more keys), which spot adds as a Dynamic Profile on the first attach:
+While attached, a spot pane uses spot's iTerm profile `spot` (your profile with three more keys and its own ⌘-click), which spot adds as a Dynamic Profile on the first attach:
 `⌘D` splits the pane to the right, `⌘⇧D` splits it below and `⌘T` opens a tab.
 The new pane asks what to run there (Claude, Codex, agy, opencode, a shell, or a new session) and attaches to the same session.
 In other panes these keys keep their usual meaning; after detaching, the pane goes back to its own profile.
@@ -113,6 +113,11 @@ The other way, an agent runs `spot-send <path>...` on the VM (the guidance tells
 each file, and each folder as a zip, goes to the session's outbox, and the attached terminal downloads it to
 `~/Downloads/spot/<repo>/<session>/`, removes it from the VM, and announces it in tmux and as a macOS notification.
 Files sent while no terminal is attached arrive at the next attach.
+In iTerm2, ⌘-click a path an agent shows, such as the plan it wrote, to open that file on the Mac:
+spot finds it on the VM (relative paths in the session's worktree, then in the pane's directory),
+copies it to `~/Downloads/spot/<repo>/<session>/links/` and opens the copy.
+The copy is read-only, because changes to it would not reach the VM; the next click on the path replaces it.
+Web addresses open in the browser as usual.
 Ctrl-V pastes an image from the Mac's clipboard, such as a screenshot taken with ⌃⇧⌘4:
 while a terminal is attached, spot copies each image put on the Mac's clipboard to the clipboard of a headless X server on the VM
 (`Xvfb :99`, `DISPLAY` set in every session), where Claude Code, Codex, agy and opencode all read it.
@@ -477,6 +482,10 @@ Nothing on the VM is reachable from the internet.
   and the billing service) can stop the VM or clear the flag; keep the project to yourself.
 - Dropped files: only a paste that consists of nothing but existing paths is uploaded, to the session's upload directory on the VM.
   Anything the harness can read there, it can send on, like the rest of the VM.
+- Clicked paths: an agent decides what its links name, so a click never runs a file from the VM.
+  Documents and images open in their default app, other text (scripts included) in the default text editor,
+  and anything else is only shown in Finder.
+  An HTML file opens in the browser, where its scripts run like those of any web page.
 - On the Mac, `~/.config/spot` is mode 700; the SSH key, the access token files and the config are mode 600.
 
 Accepted trade-offs:
