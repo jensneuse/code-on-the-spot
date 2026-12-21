@@ -34,6 +34,8 @@ func TestSessionCommand(t *testing.T) {
 	agy := session{Harness: "agy", Args: []string{"--model", "carbon"}}
 	assert.Equal(t, `agy --dangerously-skip-permissions --model carbon`, agy.command(false))
 	assert.Equal(t, `agy --continue --dangerously-skip-permissions --model carbon`, agy.command(true))
+	agy.ID = "1234"
+	assert.Equal(t, `agy --conversation 1234 --dangerously-skip-permissions --model carbon`, agy.command(true))
 
 	assert.Equal(t, `bash -l; rc=$?; [ $rc -lt 128 ] || rc=1; (exit $rc)`, session{Harness: "shell"}.command(false))
 	assert.Equal(t, `bash -l --norc; rc=$?; [ $rc -lt 128 ] || rc=1; (exit $rc)`, session{Harness: "shell", Args: []string{"--norc"}}.command(true))

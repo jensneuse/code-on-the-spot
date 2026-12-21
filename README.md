@@ -88,7 +88,9 @@ More harnesses and shells can run next to the session's own, in the same worktre
 `spot ls` lists them (`bench  running  claude, codex-1`), `spot attach bench codex` comes back to one,
 and `spot close bench codex` ends it; closing its terminal only detaches.
 The session finishes when the last of them quits.
-After the VM restarts, the session's own harness resumes its conversation, and the others start new ones when reattached.
+After the VM restarts, each terminal comes back to its own harness, with the conversation it had open;
+shells start fresh, and arguments given to a harness next to the session's own are not kept.
+`spot attach bench codex` also brings one back whose terminal was closed when the VM stopped.
 
 In iTerm2 this is built in.
 While attached, a spot pane uses spot's iTerm profile `spot` (your profile with three more keys and its own ⌘-click), which spot adds as a Dynamic Profile on the first attach:
@@ -131,7 +133,12 @@ It reads `/data/work/<repo>/.spot/history.jsonl`, where spot records each starte
 
 When the harness exits, spot moves `spot/<name>` to the worktree's `HEAD`, fetches it into the local branch `spot/<name>`,
 and removes the worktree unless it holds uncommitted changes.
-Claude and opencode resume by the session ID spot chose at launch, Codex and agy by the most recent conversation in the worktree (an adopted Codex conversation by its ID).
+A session resumes the conversation it had open last, also after a switch inside the harness (`/clear`, `/resume`):
+every minute, `spot-conversations` on the VM records the open conversation of each Claude, Codex and agy
+in `/data/work/<repo>/.spot/conversations/`.
+Without a record, Claude resumes by the session ID spot chose at launch, and Codex and agy by the most recent conversation in the worktree
+(an adopted Codex conversation by its ID).
+opencode always resumes by the ID spot chose.
 `spot shell` runs a login bash in the session instead of a harness.
 `exit` ends it like a harness exit, and a resumed session starts a new shell.
 

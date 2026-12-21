@@ -465,6 +465,125 @@ exec spot-term "$@"
 EOF
 chmod 755 /usr/local/bin/spot-harness
 
+# The conversation each harness has open, so that it comes back to it after
+# the VM stopped (resumeSession in session.go). None of what it reads is a
+# documented interface.
+cat > /usr/local/bin/spot-conversations <<'EOF'
+#!/usr/bin/python3
+# spot-conversations: records the ID of the conversation open in each tmux
+# session of spot in /data/work/<repo>/.spot/conversations/<tmux session>.
+# A session whose conversation is not known (yet) keeps its last record.
+import json, os, re, subprocess
+
+UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+
+
+def read(path):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def processes():
+    """Names and children of all processes, by pid."""
+    names, children = {}, {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        m = re.fullmatch(r"\d+ \((.*)\) \S (\d+) .*", read(f"/proc/{pid}/stat"), re.S)
+        if m:
+            names[pid] = m[1]
+            children.setdefault(m[2], []).append(pid)
+    return names, children
+
+
+def find(pid, name, names, children):
+    """The process called name closest to pid: a harness may run others, or
+    itself, for its subagents."""
+    level = [pid]
+    while level:
+        for p in level:
+            if names.get(p) == name:
+                return p
+        level = [c for p in level for c in children.get(p, [])]
+    return None
+
+
+def open_files(pid):
+    files = []
+    try:
+        for fd in os.listdir(f"/proc/{pid}/fd"):
+            try:
+                files.append(os.readlink(f"/proc/{pid}/fd/{fd}"))
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return files
+
+
+def claude(pid, files):
+    try:
+        return json.loads(read(os.path.expanduser(f"~/.claude/sessions/{pid}.json")))["sessionId"]
+    except (ValueError, KeyError, TypeError):
+        return ""
+
+
+def codex(pid, files):
+    # Subagents have rollouts of their own, whose source is an object.
+    found = []
+    for path in files:
+        m = re.search(rf"/rollout-[^/]*-({UUID})\.jsonl$", path)
+        if not m:
+            continue
+        try:
+            with open(path) as f:
+                if isinstance(json.loads(f.readline())["payload"]["source"], str):
+                    found.append(m[1])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return max(found, default="")  # version 7 UUIDs sort by time
+
+
+def agy(pid, files):
+    for path in files:
+        m = re.search(rf"/presence/({UUID})\.lock$", path)
+        if m:
+            return m[1]
+    return ""
+
+
+def main():
+    r = subprocess.run(["tmux", "list-panes", "-a", "-F", "#{session_name} #{pane_id} #{pane_pid}"], capture_output=True, text=True)
+    # The harness runs in the session's first pane.
+    panes = {}
+    for line in r.stdout.splitlines():
+        session, pane, pid = line.rsplit(" ", 2)
+        first = (int(pane[1:]), pid)
+        panes[session] = min(panes.get(session, first), first)
+    names, children = processes()
+    for session, (_, pid) in panes.items():
+        env = dict(v.split("=", 1) for v in read(f"/proc/{pid}/environ").split("\0") if "=" in v)
+        repo, name = env.get("SPOT_REPO"), env.get("SPOT_HARNESS")
+        lookup = {"claude": claude, "codex": codex, "agy": agy}.get(name)
+        harness = repo and lookup and find(pid, name, names, children)
+        cid = harness and lookup(harness, open_files(harness))
+        if not cid or not re.fullmatch(UUID, cid):
+            continue
+        path = f"/data/work/{repo}/.spot/conversations/{session}"
+        if read(path).strip() == cid:
+            continue
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".tmp", "w") as f:
+            f.write(cid + "\n")
+        os.replace(path + ".tmp", path)
+
+
+if __name__ == "__main__":
+    main()
+EOF
+chmod 755 /usr/local/bin/spot-conversations
+
 cat > /usr/local/bin/spot-info <<'EOF'
 #!/usr/bin/python3
 # spot-info [REPO]: this spot session (from the SPOT_* environment) and the
@@ -672,6 +791,8 @@ cat > /usr/local/bin/spot-idle <<'EOF'
 # above 1.5.
 md() { curl -fsS -H 'Metadata-Flavor: Google' "http://metadata.google.internal/computeMetadata/v1/$1" 2>/dev/null; }
 log() { echo "$(date -Is) $*" >> /data/spot-idle.log; }
+# Every minute, and so also right before an idle stop.
+sudo -u spot -H /usr/local/bin/spot-conversations
 idle=$(md instance/attributes/spot-idle-minutes); idle=${idle:-20}
 maxh=$(md instance/attributes/spot-max-hours); maxh=${maxh:-24}
 now=$(date +%s)
@@ -809,7 +930,7 @@ for state in /data/work/*/.spot/*.json; do
   done
   printf '{"event":"removed","time":"%s","session":"%s","by":"spot-gc"}\n' "$(date -u +%FT%TZ)" "$name" >> "$spotdir/history.jsonl"
   rm -f "$state" "$spotdir/$name".{exit,finishing,stopped}
-  rm -rf "$spotdir/uploads/$name" "$spotdir/outbox/$name"
+  rm -rf "$spotdir/uploads/$name" "$spotdir/outbox/$name" "$spotdir/conversations/$t" "$spotdir/conversations/$t~"*
   log "removed empty session $repo/$name"
 done
 # Only spot run's own slots, and only while no run holds the slot's lock.

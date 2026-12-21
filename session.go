@@ -60,8 +60,9 @@ func (r repo) statePath(name string) string {
 
 // command is the shell command starting the harness. A resumed session
 // continues its conversation: Claude and opencode by the ID spot chose at
-// launch, an adopted conversation by its ID, Codex and agy otherwise by the
-// most recent conversation in the worktree.
+// launch, an adopted conversation by its ID, Codex and agy without a known
+// ID by the most recent conversation in the worktree. The ID spot-conversations
+// recorded on the VM takes the place of all of these (resumeSession).
 // yoloMode holds each harness's flags for running without permission
 // prompts (the VM is the sandbox) and the flags with which a user picks
 // another mode instead.
@@ -132,6 +133,9 @@ func (s session) command(resume bool) string {
 		}
 		return codexTrusted + " " + shellJoin(append([]string{"resume", "--last"}, args...))
 	default:
+		if s.ID != "" {
+			return shellJoin(append([]string{"agy", "--conversation", s.ID}, args...))
+		}
 		return shellJoin(append([]string{"agy", "--continue"}, args...))
 	}
 }
@@ -143,6 +147,8 @@ func newUUID() string {
 	b[8] = b[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
+
+func newOpencodeID() string { return "ses_" + strings.ReplaceAll(newUUID(), "-", "")[:26] }
 
 func (a *App) readSession(r repo, name string) (*session, error) {
 	out, err := a.remote("cat " + shellQuote(r.statePath(name)) + " 2>/dev/null || true")
@@ -199,7 +205,7 @@ func (a *App) startSession(ctx context.Context, harness, name string, args []str
 	case "claude":
 		s.ID = newUUID()
 	case "opencode":
-		s.ID = "ses_" + strings.ReplaceAll(newUUID(), "-", "")[:26]
+		s.ID = newOpencodeID()
 	}
 	return a.createSession(ctx, r, name, s, nil)
 }
@@ -333,6 +339,26 @@ func (r repo) stoppedPath(name string) string {
 	return "/data/work/" + r.name + "/.spot/" + name + ".stopped"
 }
 
+// conversationPath holds the ID of the conversation last open in a tmux
+// session of the repository, which spot-conversations on the VM records.
+func (r repo) conversationPath(tmux string) string {
+	return "/data/work/" + r.name + "/.spot/conversations/" + tmux
+}
+
+// resumeSession is s with the conversation last open in its tmux session: the
+// user may have switched to another one, and several harnesses in a worktree
+// cannot tell theirs apart by which is the most recent.
+func (a *App) resumeSession(r repo, tmux string, s session) (session, error) {
+	out, err := a.remote("cat " + shellQuote(r.conversationPath(tmux)) + " 2>/dev/null || true")
+	if err != nil {
+		return s, fmt.Errorf("read the conversation of %s: %w", tmux, err)
+	}
+	if id := strings.TrimSpace(out); validID.MatchString(id) {
+		s.ID = id
+	}
+	return s, nil
+}
+
 // launch starts the harness in tmux. The exit marker is written only when
 // the harness quits by itself: a signal (VM shutdown, preemption) leaves
 // none, so the session is resumed instead of finished.
@@ -363,7 +389,7 @@ func (a *App) attachLoop(ctx context.Context, r repo, name string) error {
 	reconnecting, failures := false, 0
 	attachedAt := time.Now()
 	for {
-		s, err := a.prepareAttach(ctx, r, name)
+		s, err := a.prepareAttach(ctx, r, name, reconnecting)
 		if err != nil {
 			failures++
 			if !reconnecting || ctx.Err() != nil || failures > 30 {
@@ -381,10 +407,10 @@ func (a *App) attachLoop(ctx context.Context, r repo, name string) error {
 			continue
 		}
 		if s == nil {
-			return nil // finished
+			return nil // nothing left to attach to
 		}
 		if a.newHelper != nil {
-			label, err := a.startHelper(r, name, *s, "", a.newHelper)
+			label, err := a.startHelper(r, name, *s, a.newHelper)
 			if err != nil {
 				return err
 			}
@@ -441,7 +467,7 @@ func (a *App) attachLoop(ctx context.Context, r repo, name string) error {
 			}
 			switch a.sessionState(r, name) {
 			case "helpers":
-				a.say("%s exited; the session finishes when the harnesses next to it quit too (spot ls lists them)", s.Harness)
+				a.say(harnessQuit, s.Harness)
 				return nil
 			case "running":
 				if err != nil && ctx.Err() == nil {
@@ -469,10 +495,13 @@ func (a *App) attachLoop(ctx context.Context, r repo, name string) error {
 	}
 }
 
+const harnessQuit = "%s exited; the session finishes when the harnesses next to it quit too (spot ls lists them)"
+
 // prepareAttach wakes the VM and makes sure the harness runs, resuming its
 // conversation when needed. It returns nil when the session had already
-// exited and is now finished.
-func (a *App) prepareAttach(ctx context.Context, r repo, name string) (*session, error) {
+// exited and is now finished, or when a reconnecting terminal's harness has
+// quit while others run next to it.
+func (a *App) prepareAttach(ctx context.Context, r repo, name string, reconnecting bool) (*session, error) {
 	if err := a.ensureUp(ctx); err != nil {
 		return nil, err
 	}
@@ -489,9 +518,8 @@ func (a *App) prepareAttach(ctx context.Context, r repo, name string) (*session,
 			return nil, err
 		}
 		if !slices.Contains(labels, a.helper) {
-			// Gone with a stopped VM: a new conversation in its place.
-			a.say("starting %s again", a.helper)
-			if _, err := a.startHelper(r, name, *s, a.helper, []string{helperHarness(a.helper)}); err != nil {
+			// Gone with a stopped VM.
+			if err := a.resumeHelper(r, name, *s); err != nil {
 				return nil, err
 			}
 		}
@@ -499,7 +527,12 @@ func (a *App) prepareAttach(ctx context.Context, r repo, name string) (*session,
 	}
 	switch a.sessionState(r, name) {
 	case "helpers":
-		// The session's own harness has quit; another one still runs.
+		// The session's own harness has quit; another one still runs. It
+		// has a terminal of its own, which a reconnect must not mirror.
+		if reconnecting {
+			a.say(harnessQuit, s.Harness)
+			return nil, nil
+		}
 		labels, err := a.helpers(r, name)
 		if err != nil || len(labels) == 0 {
 			return nil, fmt.Errorf("session %s: %s exited and nothing else runs (%v)", name, s.Harness, err)
@@ -512,29 +545,40 @@ func (a *App) prepareAttach(ctx context.Context, r repo, name string) (*session,
 		// ensureUp waited for the VM to be ready, so a session without its
 		// harness reads as ended here: preempted, or kept with changes.
 		a.say("resuming %s", name)
-		if err := a.launch(r, name, *s, true); err != nil {
+		resumed, err := a.resumeSession(r, r.tmuxName(name), *s)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.launch(r, name, resumed, true); err != nil {
 			return nil, err
 		}
 	}
 	return s, nil
 }
 
-// sessionState is running (harness in tmux), exited (harness quit by
-// itself), gone (killed with the VM, resumable) or "" when unreachable.
+// sessionState is running (harness in tmux), helpers (harness quit by itself
+// while others run next to it), exited (harness quit by itself), gone or
+// ended (killed, for example with the VM: resumable) or "" when unreachable.
+// Helpers alone do not mean the harness quit: after a VM stop, a helper's
+// terminal may have reconnected first.
 func (a *App) sessionState(r repo, name string) string {
-	out, err := a.remote(fmt.Sprintf(`if tmux has-session -t %[1]s 2>/dev/null; then echo running
-elif tmux ls -F '#{session_name}' 2>/dev/null | grep -q %[5]s; then echo helpers
+	out, err := a.remote(r.stateScript(name))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+func (r repo) stateScript(name string) string {
+	return fmt.Sprintf(`if tmux has-session -t %[1]s 2>/dev/null; then echo running
+elif { [ -e %[2]s ] || [ -e %[3]s ]; } && tmux ls -F '#{session_name}' 2>/dev/null | grep -q %[5]s; then echo helpers
 elif [ -e %[2]s ] || [ -n "$(find %[3]s -mmin +10 2>/dev/null)" ]; then echo exited
 elif [ -e %[3]s ]; then echo finishing
 elif [ ! -e %[4]s ]; then echo removed
 elif [ -e /run/spot/ready ]; then echo ended
 else echo gone; fi`,
 		r.tmuxTarget(name), shellQuote(r.exitPath(name)), shellQuote(r.finishingPath(name)), shellQuote(r.statePath(name)),
-		shellQuote("^"+r.helperPrefix(name))))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(out)
+		shellQuote("^"+r.helperPrefix(name)))
 }
 
 // waitForReconnect returns once the session can be reattached: right away
@@ -735,11 +779,11 @@ for br in %[7]s %[8]s; do
   if git -C %[2]s rev-parse -q --verify "refs/heads/$br" >/dev/null; then git -C %[2]s branch -q -D "$br"; fi
 done
 printf '{"event":"removed","time":"%%s","session":"%[12]s","head":"%%s"}\n' "$(date -u +%%FT%%TZ)" "$head" >> %[14]s
-rm -f %[4]s %[5]s %[9]s %[10]s
+rm -f %[4]s %[5]s %[9]s %[10]s %[17]s %[17]s~*
 rm -rf %[13]s %[15]s`,
 		r.tmuxTarget(name), shellQuote(r.mirror()), shellQuote(r.work(name)), shellQuote(r.statePath(name)), shellQuote(r.exitPath(name)), flag,
 		shellQuote("spot/"+name), shellQuote("spot/"+name+"-head"), shellQuote(r.finishingPath(name)), shellQuote(r.stoppedPath(name)), guard, name, shellQuote(r.uploadsDir(name)), shellQuote(r.historyPath()), shellQuote(r.outboxDir(name)),
-		shellQuote("^"+r.helperPrefix(name)))
+		shellQuote("^"+r.helperPrefix(name)), shellQuote(r.conversationPath(r.tmuxName(name))))
 	if _, err := a.remote(script); err != nil {
 		return fmt.Errorf("remove session %s: %w", name, err)
 	}

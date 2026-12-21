@@ -29,7 +29,8 @@ Start from the Mac's log, then look at the VM the session runs on.
 - `spot status` shows the VM, disk, running jobs and tmux sessions.
   `spot ssh tmux ls` lists the sessions; tmux session names are `<repo>-<session>`, and `<repo>-<session>~<harness>-<n>` for harnesses next to its own.
 - On the VM, per repository in `/data/work/<repo>/.spot/`: `<session>.json` (state), `history.jsonl` (starts and removals),
-  `.exit`, `.finishing` and `.stopped` markers, `uploads/` and `outbox/`.
+  `.exit`, `.finishing` and `.stopped` markers, `uploads/`, `outbox/`,
+  and `conversations/<tmux session>` (the conversation ID each harness had open last, which a resume uses).
   `msg="link opened"` in the Mac's log records each ⌘-clicked file, and `cmd=link` lines show what iTerm passed.
   `msg="outbox download"` in the Mac's log records each file that arrived.
   `spot-info <repo>` prints the sessions with their conversation IDs and transcripts.
@@ -59,7 +60,7 @@ Start from the Mac's log, then look at the VM the session runs on.
 - `vm.go`, `gcp.go`: creating, starting and stopping the VM, SSH config, network and firewall checks.
 - `replaced.go`: lets the new binary do the Keychain work for a `spot` that was running when it was rebuilt.
 - `auth.go`, `iap.go`, `keychain_*.go`: the service account key, access tokens and the IAP tunnel.
-- `vm/startup.sh`: the VM's startup script (installs, `spot-term`, `spot-send`, `spot-info`, `spot-exec`, `spot-run`, `spot-idle`, `spot-gc`, `spot-prune`).
+- `vm/startup.sh`: the VM's startup script (installs, `spot-term`, `spot-send`, `spot-info`, `spot-conversations`, `spot-exec`, `spot-run`, `spot-idle`, `spot-gc`, `spot-prune`).
 - `dedicated.go`: dedicated VMs, one per `--dedicated` session.
 - `cleanup.go`: the daily background `spot sweep`, which finishes and deletes dedicated VMs stopped for over 7 days.
 - `helpers.go`: harnesses next to a session's own, each its own tmux session `<repo>-<name>~<harness>-<n>`.
