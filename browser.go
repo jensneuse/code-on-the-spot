@@ -50,6 +50,22 @@ func browserRequest(ctx context.Context, conn net.Conn, open func(context.Contex
 	_, _ = io.WriteString(conn, reply)
 }
 
-func openMacBrowser(ctx context.Context, raw string) error {
-	return exec.CommandContext(ctx, "/usr/bin/open", raw).Run()
+// openFromVM opens a link a program on the VM asked for and says so in the
+// attached terminal: nobody may have clicked it. The message and the log name
+// only the host, because links can carry sign-in codes.
+func (a *App) openFromVM(ctl, tmux string) func(context.Context, string) error {
+	return func(ctx context.Context, raw string) error {
+		if err := exec.CommandContext(ctx, "/usr/bin/open", raw).Run(); err != nil {
+			return err
+		}
+		u, err := url.Parse(raw)
+		if err != nil {
+			return err
+		}
+		logger.Info("link from the VM opened", "host", u.Hostname())
+		// tmux expands # and % in messages.
+		host := strings.NewReplacer("#", "", "%", "").Replace(u.Hostname())
+		go a.notice(ctl, tmux, "spot: opened a link to "+host+" on the Mac")
+		return nil
+	}
 }

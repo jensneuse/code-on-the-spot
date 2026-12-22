@@ -35,7 +35,7 @@ func TestBrowserRequest(t *testing.T) {
 			require.NoError(t, client.SetDeadline(time.Now().Add(5*time.Second)))
 			opened := make(chan string, 1)
 			go func() {
-				browserRequest(context.Background(), server, func(_ context.Context, raw string) error {
+				browserRequest(t.Context(), server, func(_ context.Context, raw string) error {
 					opened <- raw
 					return tt.openErr
 				})

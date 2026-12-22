@@ -52,6 +52,7 @@ Start from the Mac's log, then look at the VM the session runs on.
 - `drop.go`: the attach's terminal input, which uploads files dropped onto the terminal.
 - `outbox.go`: downloads what `spot-send` on the VM puts in the session's outbox.
 - `link.go`: `spot link`, which iTerm runs for a ⌘-click in a spot pane; it copies the clicked VM file to the Mac and opens it.
+- `browser.go`: opens links on the Mac that programs on the VM pass to `spot-browser` (`BROWSER`) or that `spot-click` finds under a click.
 - `secrets.go`: `spot secret`, global and per-repository API keys in the Keychain that reach the VM's RAM on every connect.
 - `harnessconfig.go`: `spot sync-config`, which copies the harnesses' safe configuration to the VM.
 - `clipboard*.go`: copies images from the Mac's clipboard to the VM's X clipboard (`Xvfb :99`) while attached, for Ctrl-V.
@@ -60,7 +61,7 @@ Start from the Mac's log, then look at the VM the session runs on.
 - `vm.go`, `gcp.go`: creating, starting and stopping the VM, SSH config, network and firewall checks.
 - `replaced.go`: lets the new binary do the Keychain work for a `spot` that was running when it was rebuilt.
 - `auth.go`, `iap.go`, `keychain_*.go`: the service account key, access tokens and the IAP tunnel.
-- `vm/startup.sh`: the VM's startup script (installs, `spot-term`, `spot-send`, `spot-info`, `spot-conversations`, `spot-exec`, `spot-run`, `spot-idle`, `spot-gc`, `spot-prune`).
+- `vm/startup.sh`: the VM's startup script (installs, `spot-term`, `spot-send`, `spot-browser`, `spot-click`, `spot-info`, `spot-conversations`, `spot-exec`, `spot-run`, `spot-idle`, `spot-gc`, `spot-prune`).
 - `dedicated.go`: dedicated VMs, one per `--dedicated` session.
 - `cleanup.go`: the daily background `spot sweep`, which finishes and deletes dedicated VMs stopped for over 7 days.
 - `helpers.go`: harnesses next to a session's own, each its own tmux session `<repo>-<name>~<harness>-<n>`.

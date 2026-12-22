@@ -229,7 +229,8 @@ type forwarding struct {
 	alive io.WriteCloser
 }
 
-func (a *App) startForwarding() (*forwarding, error) {
+// startForwarding starts the master of an attach to the tmux target.
+func (a *App) startForwarding(tmux string) (*forwarding, error) {
 	f := &forwarding{ctl: filepath.Join(a.dir, fmt.Sprintf("attach-%d", os.Getpid()))}
 	flags := []string{"-M", "-T", "-o", "ControlPath=" + f.ctl, "-o", "ControlPersist=no", "-o", "ExitOnForwardFailure=yes"}
 	browserName := "web-" + newUUID()[:8] + ".sock"
@@ -242,7 +243,7 @@ func (a *App) startForwarding() (*forwarding, error) {
 	f.browser, f.stopBrowser = browser, cancel
 	f.browserRemote = "/run/spot/" + browserName
 	flags = append(flags, "-R", f.browserRemote+":"+browserPath)
-	go serveBrowser(browserCtx, browser, openMacBrowser)
+	go serveBrowser(browserCtx, browser, a.openFromVM(f.ctl, tmux))
 	started := false
 	defer func() {
 		if !started {

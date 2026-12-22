@@ -420,7 +420,7 @@ func (a *App) attachLoop(ctx context.Context, r repo, name string) error {
 		tmux := a.target(r, name)
 		reconnecting, a.allowStart = false, true
 		attachedAt = time.Now()
-		fwd, err := a.startForwarding()
+		fwd, err := a.startForwarding(tmux)
 		lost := err != nil
 		if err != nil {
 			failures++

@@ -120,6 +120,9 @@ spot finds it on the VM (relative paths in the session's worktree, then in the p
 copies it to `~/Downloads/spot/<repo>/<session>/links/` and opens the copy.
 The copy is read-only, because changes to it would not reach the VM; the next click on the path replaces it.
 Web addresses open in the browser as usual.
+A terminal opens only the first line of a web address that a program wrapped over several lines, such as agy's sign-in link:
+click it without ⌘ to open all of it on the Mac, in any terminal.
+Programs that handle the mouse themselves, such as Claude Code and Codex, get that click instead.
 Ctrl-V pastes an image from the Mac's clipboard, such as a screenshot taken with ⌃⇧⌘4:
 while a terminal is attached, spot copies each image put on the Mac's clipboard to the clipboard of a headless X server on the VM
 (`Xvfb :99`, `DISPLAY` set in every session), where Claude Code, Codex, agy and opencode all read it.
@@ -271,7 +274,7 @@ is forwarded to the same port on the Mac's `127.0.0.1`,
 and tmux shows a line like `spot: VM port 3000 is at http://localhost:3000`.
 A Mac port that is already taken is reported and retried; `spot open <vm-port> <local-port>` forwards it elsewhere and opens the browser.
 
-On the VM, `gh browse` and other commands that use `BROWSER` open HTTP and HTTPS links in the Mac's default browser through an attached `spot` terminal.
+On the VM, `gh browse` and other commands that use `BROWSER` open HTTP and HTTPS links in the Mac's default browser through an attached `spot` terminal, which names the site it opened.
 `BROWSER` defaults to `/usr/local/bin/spot-browser` in VM login shells, and you can set it to another browser.
 After upgrading, the VM installs the helper on its next boot, and the Mac picks up browser forwarding when you reattach with the rebuilt `spot`.
 
@@ -482,6 +485,8 @@ Nothing on the VM is reachable from the internet.
   Port forwards bind to `127.0.0.1` on the Mac.
 - Browser requests use a socket in the `spot` user's mode 700 `/run/spot` directory on the VM.
   Any process running as that user can open HTTP and HTTPS links in the Mac's default browser while a terminal is attached.
+  The page loads with your signed-in sessions, but nothing of it goes back to the VM.
+  spot refuses every other scheme, such as `file:` and the schemes of apps.
 - cua-driver: while a terminal is attached, the Mac's daemon socket is forwarded to `/run/spot/cua-<id>.sock`
   and `/run/spot/cua-driver.sock` links to it (mode 600, in the `spot` user's mode 700 `/run/spot`).
   Detaching removes it at once.

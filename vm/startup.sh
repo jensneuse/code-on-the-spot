@@ -127,7 +127,7 @@ fi
 cosignver=v3.1.6
 cosignsum=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
 if ! echo "$cosignsum  /usr/local/bin/cosign" | sha256sum -c --status 2>/dev/null; then
-  { curl -fsSL -o /usr/local/bin/cosign.new "https://github.com/sigstore/cosign/releases/download/$cosignver/cosign-linux-amd64" &&
+  { curl -fsSL --connect-timeout 10 --max-time 120 -o /usr/local/bin/cosign.new "https://github.com/sigstore/cosign/releases/download/$cosignver/cosign-linux-amd64" &&
     echo "$cosignsum  /usr/local/bin/cosign.new" | sha256sum -c --status &&
     install -m 755 /usr/local/bin/cosign.new /usr/local/bin/cosign; } || echo "cosign install failed"
   rm -f /usr/local/bin/cosign.new
@@ -265,6 +265,107 @@ for path in sorted(glob.glob("/run/spot/web-*.sock")):
 sys.exit("spot-browser: attach a spot terminal on the Mac to open this url")
 EOF
 chmod 755 /usr/local/bin/spot-browser
+# The terminal opens only the first line of a link that a program wrapped,
+# such as agy's sign-in link. A plain click opens those whole. Only the pane and the position come in as arguments: text from the
+# screen must not pass through tmux's shell command.
+cat > /usr/local/bin/spot-click <<'EOF'
+#!/usr/bin/python3
+# spot-click PANE X Y: opens the wrapped web link at that position on the Mac.
+import re
+import subprocess
+import sys
+import unicodedata
+
+URL_CHARS = r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]"
+START = re.compile(r"https?://" + URL_CHARS + "+")
+REST = re.compile(URL_CHARS + "+")
+# Programs that wrap a URL themselves leave a small margin on the right.
+MARGIN = 4
+
+
+def tmux(*args):
+    return subprocess.run(["tmux", *args], check=True, stdout=subprocess.PIPE).stdout.decode("utf-8", "replace")
+
+
+def width(char):
+    if unicodedata.combining(char):
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in "WF" else 1
+
+
+def parse(screen):
+    """Returns each line's text and the column of each character."""
+    rows = []
+    for line in screen.split("\n"):
+        columns, column = [], 0
+        for char in line:
+            columns.append(column)
+            column += width(char)
+        rows.append((line, columns))
+    return rows
+
+
+def trim(url):
+    while url:
+        last = url[-1]
+        unpaired = last in ")]" and url.count(last) > url.count("(" if last == ")" else "[")
+        if last not in ".,;:!?'" and not unpaired:
+            break
+        url = url[:-1]
+    return url
+
+
+def wrapped_url_at(rows, row, index, pane_width):
+    for first in range(row + 1):
+        text = rows[first][0]
+        indent = len(text) - len(text.lstrip(" "))
+        for match in START.finditer(text):
+            url, spans = match.group(), [(first, match.start(), match.end())]
+            while True:
+                at, _, end = spans[-1]
+                text, columns = rows[at]
+                if end < len(text.rstrip()) or columns[end - 1] + 1 < pane_width - MARGIN or at + 1 == len(rows):
+                    break
+                following = rows[at + 1][0]
+                start = len(following) - len(following.lstrip(" "))
+                rest = REST.match(following, start)
+                full = columns[end - 1] + 1 == pane_width
+                if not rest or START.match(following, start) or not (start == indent or full and start == 0):
+                    break
+                url += rest.group()
+                spans.append((at + 1, start, rest.end()))
+            if len(spans) > 1 and any(r == row and start <= index < end for r, start, end in spans):
+                return trim(url)
+    return ""
+
+
+def main():
+    pane, x, y = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+    info = tmux("display-message", "-p", "-t", pane, "#{pane_width} #{pane_height} #{history_size} #{scroll_position}").split()
+    pane_width, height, history = map(int, info[:3])
+    scrolled = int(info[3]) if len(info) > 3 else 0
+    # A URL can start above the visible part.
+    above = min(20, history - scrolled)
+    rows = parse(tmux("capture-pane", "-p", "-t", pane, "-S", str(-scrolled - above), "-E", str(height - 1 - scrolled)))
+    row = y + above
+    if row >= len(rows):
+        return
+    text, columns = rows[row]
+    index = next((i for i, char in enumerate(text) if columns[i] <= x < columns[i] + width(char)), None)
+    if index is None:
+        return
+    url = wrapped_url_at(rows, row, index, pane_width)
+    if not url:
+        return
+    result = subprocess.run(["spot-browser", url], stderr=subprocess.PIPE)
+    if result.returncode:
+        tmux("display-message", "-l", "-t", pane, result.stderr.decode("utf-8", "replace").strip())
+
+
+if __name__ == "__main__":
+    main()
+EOF
+chmod 755 /usr/local/bin/spot-click
 cat > /etc/profile.d/spot-browser.sh <<'EOF'
 export BROWSER=${BROWSER:-/usr/local/bin/spot-browser}
 EOF
@@ -489,6 +590,11 @@ bind-key C-] send-prefix
 # terminal turns the wheel into arrow keys, which harnesses read as their
 # input history.
 set -g mouse on
+# A click on a wrapped web link opens it on the Mac, unless the program
+# handles the mouse itself.
+bind-key -T root MouseUp1Pane if-shell -F -t = '#{mouse_any_flag}' { send-keys -M } { run-shell -b -t = '/usr/local/bin/spot-click #{pane_id} #{mouse_x} #{mouse_y}' }
+bind-key -T copy-mode MouseUp1Pane run-shell -b -t = '/usr/local/bin/spot-click #{pane_id} #{mouse_x} #{mouse_y}'
+bind-key -T copy-mode-vi MouseUp1Pane run-shell -b -t = '/usr/local/bin/spot-click #{pane_id} #{mouse_x} #{mouse_y}'
 set -g history-limit 50000
 set -g set-titles on
 set -g set-titles-string '#{?#{==:#{pane_title},#{host}},#S,#T}'
