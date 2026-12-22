@@ -302,7 +302,7 @@ The one-time project setup below also needs the [gcloud CLI](https://cloud.googl
 
 ```
 git clone https://github.com/jensneuse/code-on-the-spot && cd code-on-the-spot
-go build -o ~/.local/bin/spot .
+make install   # builds and signs ~/.local/bin/spot
 ```
 
 ## GCP setup
@@ -457,7 +457,10 @@ Nothing on the VM is reachable from the internet.
   spot stores it, so macOS lets only that `spot` binary read it without asking; reading it directly from any other program,
   `security` included, brings up a Keychain prompt. This does not protect against other code running as you that controls
   the `spot` process (it is not built with the hardened runtime).
-  A rebuilt `spot` is a different binary to macOS: allow it once with "Always Allow".
+  `make install` signs `spot` with your Apple development certificate, so macOS recognizes a rebuilt `spot`:
+  choose "Always Allow" once per Keychain item after the first signed build, and later builds do not ask again.
+  Without such a certificate every build is a different binary to macOS and asks again.
+  A free one comes from Xcode: Settings, Accounts, your Apple ID, Manage Certificates, +, Apple Development.
   macOS refuses the Keychain to a `spot` that was already running when its binary was replaced,
   so a terminal that stays attached across a rebuild runs the new binary to refresh the access token and to send the secrets to the VM.
 - spot mints one-hour access tokens from the key and caches the current one in `~/.config/spot/token-<project>.json` (mode 600).

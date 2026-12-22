@@ -10,7 +10,7 @@ When asked for a change, do all of this without asking again:
 1. Make the change, with tests for testable behavior.
 2. Update the docs in the same change (see below).
 3. Run `make check` (gofmt, `go vet`, shellcheck, the tests of both modules, a build) and fix every finding.
-4. Rebuild the binary with `go build -o ~/.local/bin/spot .` and check the change live with `spot` when it touches the VM, sessions or the terminal.
+4. Rebuild the binary with `make install` (not plain `go build`: an unsigned binary brings back the Keychain prompts) and check the change live with `spot` when it touches the VM, sessions or the terminal.
 5. Commit with explicit paths (never `git add -A`) and push to `main`.
 
 CI (`.github/workflows/ci.yml`) runs `make check` on Linux and macOS for every push and pull request.
