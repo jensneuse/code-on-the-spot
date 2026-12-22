@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/oauth2"
 	"google.golang.org/api/compute/v1"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
@@ -31,7 +32,13 @@ const (
 )
 
 func newCompute(ctx context.Context, cfg Config, dir string) (*compute.Service, error) {
-	return compute.NewService(ctx, option.WithTokenSource(newTokenSource(ctx, cfg.Project, dir)))
+	// Without the pings, requests after a network change keep going to the
+	// dead connection for up to 46 seconds.
+	base := http.DefaultTransport.(*http.Transport).Clone()
+	base.HTTP2 = &http.HTTP2Config{SendPingTimeout: 3 * time.Second, PingTimeout: 3 * time.Second}
+	return compute.NewService(ctx, option.WithHTTPClient(&http.Client{
+		Transport: &oauth2.Transport{Source: newTokenSource(ctx, cfg.Project, dir), Base: base},
+	}))
 }
 
 func isNotFound(err error) bool {

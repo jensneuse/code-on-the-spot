@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -35,18 +36,30 @@ const (
 	iapAckWindow   = 2 * iapMaxDataFrame
 	iapAckInterval = 2 * time.Second
 
-	iapOpenTimeout         = 60 * time.Second
-	iapReconnectTimeout    = 15 * time.Minute
-	iapMaxPending          = 4 << 20
-	iapReconnectSleep      = 1500 * time.Millisecond
-	iapReconnectMaxSleep   = 20 * time.Second
-	iapReconnectJitter     = time.Second
+	iapOpenTimeout      = 60 * time.Second
+	iapReconnectTimeout = 15 * time.Minute
+	iapMaxPending       = 4 << 20
+	// Someone waits at the terminal: a reconnect gives up early on a network
+	// that swallows packets and tries again soon, unlike the SDK, which backs
+	// off to 20 seconds.
+	iapReopenTimeout       = 5 * time.Second
+	iapReconnectSleep      = 500 * time.Millisecond
+	iapReconnectMaxSleep   = 2 * time.Second
+	iapReconnectJitter     = 500 * time.Millisecond
 	iapCloseReauthRequired = 4004
 	iapCloseConnectFailed  = 4003
 )
 
 // iapTunnelURL is the endpoint root; tests point it at a fake server.
 var iapTunnelURL = "wss://tunnel.cloudproxy.app/v4"
+
+// A lost network leaves the TCP connection open without an error, for a
+// minute or more. IAP answers websocket pings, so a missing answer shows the
+// loss within seconds. Tests shorten both.
+var (
+	iapPingInterval = 2 * time.Second
+	iapPingTimeout  = 4 * time.Second
+)
 
 // iapDropError marks a failure the SDK answers with a reconnect: the
 // connection broke, or IAP asked for reauthentication. Everything else ends
@@ -115,6 +128,9 @@ type iapTunnelState struct {
 	local                   io.Writer
 	sid                     []byte
 
+	activity   atomic.Uint64 // counts frames read and delivered
+	delivering atomic.Bool   // the reader waits for the local side
+
 	mu          sync.Mutex
 	received    uint64 // data bytes from IAP, the ack offset of a reconnect
 	acked       uint64 // the last ack sent to IAP
@@ -145,7 +161,11 @@ func (t *iapTunnelState) connect(ctx context.Context) (*websocket.Conn, error) {
 	}
 	// The handshake gets the same bound as the session confirmation: a proxy
 	// that never answers the upgrade must not hang the tunnel.
-	dctx, cancel := context.WithTimeout(ctx, iapOpenTimeout)
+	timeout := iapOpenTimeout
+	if t.sid != nil {
+		timeout = iapReopenTimeout
+	}
+	dctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	ws, resp, err := websocket.Dial(dctx, t.url(), &websocket.DialOptions{
 		HTTPHeader: http.Header{
@@ -161,7 +181,7 @@ func (t *iapTunnelState) connect(ctx context.Context) (*websocket.Conn, error) {
 		}
 		return nil, iapDropError{fmt.Errorf("iap tunnel connect: %w", err)}
 	}
-	if err := t.handshake(ctx, ws); err != nil {
+	if err := t.handshake(ctx, ws, timeout); err != nil {
 		_ = ws.CloseNow()
 		if websocket.CloseStatus(err) == iapCloseConnectFailed {
 			err = fmt.Errorf("%w (failed to connect to port %d)", err, t.port)
@@ -171,8 +191,8 @@ func (t *iapTunnelState) connect(ctx context.Context) (*websocket.Conn, error) {
 	return ws, nil
 }
 
-func (t *iapTunnelState) handshake(ctx context.Context, ws *websocket.Conn) error {
-	ctx, cancel := context.WithTimeout(ctx, iapOpenTimeout)
+func (t *iapTunnelState) handshake(ctx context.Context, ws *websocket.Conn, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	for {
 		f, err := readIAPFrame(ctx, ws)
@@ -216,7 +236,7 @@ func (t *iapTunnelState) reconnect(ctx context.Context) (*websocket.Conn, error)
 			return nil, ctx.Err()
 		case <-time.After(wait):
 		}
-		sleep = time.Duration(float64(sleep) * 1.1)
+		sleep = time.Duration(float64(sleep) * 1.5)
 	}
 }
 
@@ -238,6 +258,10 @@ func (t *iapTunnelState) run(ctx context.Context, ws *websocket.Conn, in <-chan 
 	ackNeeded := make(chan struct{}, 1)
 	readErr := make(chan error, 1)
 	go func() { readErr <- t.readWS(ctx, ws, ackNeeded) }()
+	pingCtx, stopPing := context.WithCancel(ctx)
+	var pinger sync.WaitGroup
+	pinger.Go(func() { t.closeWhenDead(pingCtx, ws) })
+	defer func() { stopPing(); pinger.Wait() }()
 	ackTick := time.NewTicker(iapAckInterval)
 	defer ackTick.Stop()
 
@@ -276,6 +300,28 @@ func (t *iapTunnelState) run(ctx context.Context, ws *websocket.Conn, in <-chan 
 			_ = ws.CloseNow()
 			return <-readErr
 		}
+	}
+}
+
+// closeWhenDead pings IAP and closes the websocket when nothing comes back,
+// which ends its reader with an iapDropError. Any frame counts as an answer:
+// a pong can queue behind data on a slow network. It also cannot be read
+// while the local side is not taking data, which says nothing about IAP.
+func (t *iapTunnelState) closeWhenDead(ctx context.Context, ws *websocket.Conn) {
+	for sleepCtx(ctx, iapPingInterval) == nil {
+		before := t.activity.Load()
+		pctx, cancel := context.WithTimeout(ctx, iapPingTimeout)
+		err := ws.Ping(pctx)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil || t.delivering.Load() || t.activity.Load() != before {
+			continue
+		}
+		logger.Info("iap tunnel is not answering", "instance", t.instance, "err", err)
+		_ = ws.CloseNow()
+		return
 	}
 }
 
@@ -334,6 +380,7 @@ func (t *iapTunnelState) readWS(ctx context.Context, ws *websocket.Conn, ackNeed
 			}
 			return err
 		}
+		t.activity.Add(1)
 		switch f.tag {
 		case iapTagData:
 			t.mu.Lock()
@@ -346,7 +393,11 @@ func (t *iapTunnelState) readWS(ctx context.Context, ws *websocket.Conn, ackNeed
 				default:
 				}
 			}
-			if _, err := t.local.Write(f.data); err != nil {
+			t.delivering.Store(true)
+			_, err := t.local.Write(f.data)
+			t.activity.Add(1)
+			t.delivering.Store(false)
+			if err != nil {
 				return fmt.Errorf("iap tunnel local write: %w", err)
 			}
 		case iapTagAck:

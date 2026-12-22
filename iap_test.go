@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
@@ -271,6 +272,75 @@ func TestIAPTunnelReconnect(t *testing.T) {
 	paths, headers := f.seen()
 	assert.Equal(t, []string{"/v4/connect", "/v4/reconnect"}, paths)
 	assert.Equal(t, []string{"Bearer tok-1|bot:iap-tunneler|spot", "Bearer tok-2|bot:iap-tunneler|spot"}, headers)
+}
+
+// TestIAPTunnelSilentDrop loses the network without an error on the
+// connection: IAP stops answering, and the tunnel must replace it.
+func TestIAPTunnelSilentDrop(t *testing.T) {
+	oldInterval, oldTimeout := iapPingInterval, iapPingTimeout
+	iapPingInterval, iapPingTimeout = 10*time.Millisecond, 100*time.Millisecond
+	t.Cleanup(func() { iapPingInterval, iapPingTimeout = oldInterval, oldTimeout })
+
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	f := startFakeIAP(t,
+		func(ctx context.Context, ws *websocket.Conn, _ url.Values) {
+			serverWrite(t, ctx, ws, sidFrame("sid"))
+			// Without a read, the server answers no ping.
+			<-release
+		},
+		func(ctx context.Context, ws *websocket.Conn, _ url.Values) {
+			serverWrite(t, ctx, ws, reconnectAckFrame(0))
+			serverWrite(t, ctx, ws, iapDataFrame([]byte("back")))
+			_, _, _ = ws.Read(ctx)
+		},
+	)
+	local, remote := net.Pipe()
+	tunnelErr := make(chan error, 1)
+	go func() {
+		tunnelErr <- iapTunnel(t.Context(), &countingTokens{}, "proj", "zone-a", "vm-1", 22, local)
+	}()
+	require.NoError(t, remote.SetReadDeadline(time.Now().Add(10*time.Second)))
+	got := make([]byte, 4)
+	_, err := io.ReadFull(remote, got)
+	require.NoError(t, err)
+	assert.Equal(t, "back", string(got))
+	require.NoError(t, remote.Close())
+	require.NoError(t, <-tunnelErr)
+	paths, _ := f.seen()
+	assert.Equal(t, []string{"/v4/connect", "/v4/reconnect"}, paths)
+}
+
+// TestIAPTunnelSlowLocal keeps the websocket while the local side does not
+// take data, although no pong can be read meanwhile.
+func TestIAPTunnelSlowLocal(t *testing.T) {
+	oldInterval, oldTimeout := iapPingInterval, iapPingTimeout
+	iapPingInterval, iapPingTimeout = 10*time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { iapPingInterval, iapPingTimeout = oldInterval, oldTimeout })
+
+	f := startFakeIAP(t, func(ctx context.Context, ws *websocket.Conn, _ url.Values) {
+		serverWrite(t, ctx, ws, sidFrame("sid"))
+		serverWrite(t, ctx, ws, iapDataFrame([]byte("slow")))
+		for {
+			if _, _, err := ws.Read(ctx); err != nil {
+				return
+			}
+		}
+	})
+	local, remote := net.Pipe()
+	tunnelErr := make(chan error, 1)
+	go func() {
+		tunnelErr <- iapTunnel(t.Context(), &countingTokens{}, "proj", "zone-a", "vm-1", 22, local)
+	}()
+	time.Sleep(300 * time.Millisecond)
+	got := make([]byte, 4)
+	_, err := io.ReadFull(remote, got)
+	require.NoError(t, err)
+	assert.Equal(t, "slow", string(got))
+	require.NoError(t, remote.Close())
+	require.NoError(t, <-tunnelErr)
+	paths, _ := f.seen()
+	assert.Equal(t, []string{"/v4/connect"}, paths)
 }
 
 func TestIAPTunnelClose(t *testing.T) {

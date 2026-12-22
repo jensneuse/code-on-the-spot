@@ -592,7 +592,10 @@ const resetTerminal = "\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x
 func (a *App) waitForReconnect(ctx context.Context, since time.Time, name string) (startOK bool, err error) {
 	a.say("disconnected from session %s; it keeps running on the VM. Reconnecting by itself (Ctrl-C to quit)", name)
 	for ctx.Err() == nil {
-		inst, err := a.instance(ctx)
+		// A request can hang on a network that is gone.
+		reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		inst, err := a.instance(reqCtx)
+		cancel()
 		switch {
 		case isAuthError(err):
 			return false, err
@@ -610,7 +613,7 @@ func (a *App) waitForReconnect(ctx context.Context, since time.Time, name string
 			a.say("the VM stopped after being idle. Press Enter to wake it and resume %s, Ctrl-C to quit.", name)
 			return true, waitEnter(ctx)
 		}
-		if err := sleepCtx(ctx, 5*time.Second); err != nil {
+		if err := sleepCtx(ctx, time.Second); err != nil {
 			return false, err
 		}
 	}

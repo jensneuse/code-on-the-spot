@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -96,7 +97,9 @@ func (k keyTokenSource) Token() (*oauth2.Token, error) {
 			return nil, err
 		}
 	}
-	creds, err := google.CredentialsFromJSONWithType(k.ctx, key, google.ServiceAccount, cloudPlatformScope)
+	// A network that goes away during the request must not hang a reconnect.
+	ctx := context.WithValue(k.ctx, oauth2.HTTPClient, &http.Client{Timeout: 10 * time.Second})
+	creds, err := google.CredentialsFromJSONWithType(ctx, key, google.ServiceAccount, cloudPlatformScope)
 	if err != nil {
 		return nil, fmt.Errorf("service account key in the Keychain: %w", err)
 	}

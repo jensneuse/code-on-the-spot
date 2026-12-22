@@ -144,7 +144,7 @@ opencode always resumes by the ID spot chose.
 
 | Situation | What happens |
 |---|---|
-| Network drop or laptop sleep while attached | The agent keeps working on the VM; the terminal reconnects by itself once the network is back. |
+| Network drop or laptop sleep while attached | The agent keeps working on the VM; the terminal notices within about 6 seconds and reconnects by itself within seconds of the network coming back. |
 | Terminal closed or Mac restarted | The agent keeps working, like after a detach. `spot attach [name]` reconnects from any terminal. |
 | Agent done and nothing else running | After 20 idle minutes the watchdog powers the VM off; sessions become `stopped`. |
 | VM preempted while attached | The terminal starts the VM again and resumes the conversation by itself. |
@@ -459,6 +459,7 @@ Nothing on the VM is reachable from the internet.
   A cached token counts only if it came from the key `spot auth` stored last, so a rotation retires the old key's tokens.
 - The SSH ProxyCommand (`spot tunnel`) speaks IAP's TCP tunnel protocol itself, over TLS to `tunnel.cloudproxy.app`.
   It takes a fresh token on every connect and reconnect, so a tunnel survives network drops however long it runs.
+  It pings IAP every 2 seconds and replaces a connection that does not answer for 4 seconds.
 - The VM has no public IP; Cloud NAT (`spot-nat`) gives it outbound access and allows no inbound connections.
 - Firewall: the only ingress rule allows TCP 22 from Google's IAP range `35.235.240.0/20` to VMs tagged `spot-ssh`.
   The setup deletes the default network's rules that open SSH, RDP and ICMP and every port inside the network,

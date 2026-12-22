@@ -204,11 +204,16 @@ func (a *App) ensureUp(ctx context.Context) error {
 
 // syncMetadata brings the VM's spot-managed metadata (startup script,
 // hardening flags) to what this binary carries. The startup script runs on
-// the next boot.
+// the next boot. A spot that was rebuilt while it ran leaves the script to
+// the new binary: otherwise old and new terminals replace each other's
+// script on every reconnect, which takes seconds and fails when they race.
 func (a *App) syncMetadata(ctx context.Context, inst *compute.Instance) error {
 	want, err := a.managedMetadata()
 	if err != nil {
 		return err
+	}
+	if self.replaced() {
+		delete(want, "startup-script")
 	}
 	md := inst.Metadata
 	if md == nil {
