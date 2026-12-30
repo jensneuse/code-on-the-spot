@@ -421,8 +421,10 @@ cat > /usr/local/bin/spot-term <<'EOF'
 # (allow-passthrough on). tmux also answers terminal queries itself, so the
 # OSC 7501 support query is answered here, before tmux's device attributes.
 # The harness's last reported state goes to /run/spot/agents/<pane> for the
-# idle watchdog: a harness redraws its screen even while it waits.
-import errno, fcntl, os, pty, re, select, signal, struct, sys, termios, tty
+# idle watchdog: a harness redraws its screen even while it waits. While it
+# works, <tmux session>.working next to its conversation record says so on
+# /data, so that spot tells it to continue when the VM stops under it.
+import errno, fcntl, os, pty, re, select, signal, struct, subprocess, sys, termios, tty
 
 ESC = b"\x1b"
 WRAP = (b"7501;", b"9;", b"99;", b"777;")
@@ -509,7 +511,36 @@ def filter_out(buf, answer, report):
         i = end
 
 
+def output(*cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
+    except OSError:
+        return ""
+
+
+def marker():
+    """The path that says this harness is working, or nothing outside spot."""
+    repo, pane = os.environ.get("SPOT_REPO"), os.environ.get("TMUX_PANE")
+    session = output("tmux", "display-message", "-p", "-t", pane, "#{session_name}") if repo and pane else ""
+    return f"/data/work/{repo}/.spot/conversations/{session}.working" if session else ""
+
+
+def mark(path, working):
+    """A harness that the VM's shutdown ends reports that it stopped working:
+    the mark stays then."""
+    try:
+        if working:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "w").close()
+        elif os.path.exists(path) and output("systemctl", "is-system-running") != "stopping":
+            os.remove(path)
+    except OSError:
+        pass
+
+
 def main():
+    working = marker()
+    mark(working, False)  # of an earlier run; spot has read it
     pid, fd = pty.fork()
     if pid == 0:
         os.execvp(sys.argv[1], sys.argv[1:])
@@ -539,6 +570,7 @@ def main():
         if not state_file:
             return
         reported[0] = True
+        mark(working, state == b"working")
         try:
             os.makedirs("/run/spot/agents", exist_ok=True)
             with open(state_file + ".tmp", "wb") as f:
@@ -595,9 +627,10 @@ def main():
             break
         except InterruptedError:
             continue
-    if os.WIFSIGNALED(status):
-        sys.exit(128 + os.WTERMSIG(status))
-    sys.exit(os.WEXITSTATUS(status))
+    code = 128 + os.WTERMSIG(status) if os.WIFSIGNALED(status) else os.WEXITSTATUS(status)
+    if code < 128:  # it quit by itself
+        mark(working, False)
+    sys.exit(code)
 
 
 if __name__ == "__main__":
@@ -1288,7 +1321,7 @@ for state in /data/work/*/.spot/*.json; do
   done
   printf '{"event":"removed","time":"%s","session":"%s","by":"spot-gc"}\n' "$(date -u +%FT%TZ)" "$name" >> "$spotdir/history.jsonl"
   rm -f "$state" "$spotdir/$name".{exit,finishing,stopped}
-  rm -rf "$spotdir/uploads/$name" "$spotdir/outbox/$name" "$spotdir/conversations/$t" "$spotdir/conversations/$t~"*
+  rm -rf "$spotdir/uploads/$name" "$spotdir/outbox/$name" "$spotdir/conversations/$t" "$spotdir/conversations/$t.working" "$spotdir/conversations/$t~"*
   log "removed empty session $repo/$name"
 done
 # Only spot run's own slots, and only while no run holds the slot's lock.

@@ -149,6 +149,9 @@ in `/data/work/<repo>/.spot/conversations/`.
 Without a record, Claude resumes by the session ID spot chose at launch, and Codex and agy by the most recent conversation in the worktree
 (an adopted Codex conversation by its ID).
 opencode always resumes by the ID spot chose.
+An agent that was working when it was cut off (preemption, `spot restart`, a kill) gets a prompt with the resume that tells it
+what happened and to continue; one that was waiting for you resumes silently.
+`spot-term` keeps that on `/data`, as `<tmux session>.working` next to the conversation record, from the harness's own status reports.
 `spot shell` runs a login bash in the session instead of a harness.
 `exit` ends it like a harness exit, and a resumed session starts a new shell.
 
@@ -157,7 +160,7 @@ opencode always resumes by the ID spot chose.
 | Network drop or laptop sleep while attached | The agent keeps working on the VM; the terminal notices within about 6 seconds and reconnects by itself within seconds of the network coming back. |
 | Terminal closed or Mac restarted | The agent keeps working, like after a detach. `spot attach [name]` reconnects from any terminal. |
 | Agent done and nothing else running | After 20 idle minutes the watchdog powers the VM off; sessions become `stopped`. |
-| VM preempted while attached | The terminal starts the VM again and resumes the conversation by itself. |
+| VM preempted while attached | The terminal starts the VM again and resumes the conversation by itself; an agent that was working continues. |
 | VM stopped by the idle watchdog while attached | The terminal waits for Enter before waking it, so an open terminal does not undo the idle stop. |
 | `spot attach` on a stopped session | Wakes the VM, starts the harness with its resume command and attaches. |
 | Harness quit by itself | spot fetches the commits and removes a clean worktree; with uncommitted changes the session stays resumable. If no terminal was attached, the next `spot attach` does it. |

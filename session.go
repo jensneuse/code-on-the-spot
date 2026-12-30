@@ -27,7 +27,14 @@ type session struct {
 	ID      string   `json:"id,omitzero"`
 	Base    string   `json:"base"`
 	Args    []string `json:"args,omitzero"`
+	// Prompt is sent to a resumed harness: continuePrompt or nothing.
+	Prompt string `json:"-"`
 }
+
+// continuePrompt is what a harness hears that was working when it was cut off.
+const continuePrompt = "The VM stopped or this session was killed while you were working, and spot has resumed the conversation. " +
+	"Commands, servers, background tasks and subagents that were running are gone, and a step may be half done: " +
+	"check the current state first, then continue where you left off."
 
 var harnesses = []string{"claude", "codex", "agy", "opencode", "shell"}
 
@@ -104,6 +111,9 @@ func (s session) command(resume bool) string {
 		// first prompt: a resume needs nothing else. --standalone gives the
 		// session a server of its own instead of the shared background
 		// service, which a stale server on its fixed port would block.
+		if resume && s.Prompt != "" {
+			args = append(args, "--prompt", s.Prompt)
+		}
 		return shellJoin(append([]string{"opencode", "--standalone", "--session", s.ID}, args...))
 	}
 	if !resume {
@@ -124,15 +134,30 @@ func (s session) command(resume bool) string {
 		if len(args) > 0 {
 			joined = " " + shellJoin(args)
 		}
-		return fmt.Sprintf("claude --resume %[1]s%[2]s; rc=$?; if [ $rc -gt 0 ] && [ $rc -lt 128 ]; then claude --session-id %[1]s%[2]s; rc=$?; fi; (exit $rc)", s.ID, joined)
+		prompt := ""
+		if s.Prompt != "" {
+			prompt = " " + shellQuote(s.Prompt)
+		}
+		return fmt.Sprintf("claude --resume %[1]s%[3]s%[2]s; rc=$?; if [ $rc -gt 0 ] && [ $rc -lt 128 ]; then claude --session-id %[1]s%[2]s; rc=$?; fi; (exit $rc)", s.ID, joined, prompt)
 	case "codex":
 		// An adopted conversation has its ID; spot cannot choose one for a
 		// new Codex conversation.
+		which := "--last"
 		if s.ID != "" {
-			return codexTrusted + " " + shellJoin(append([]string{"resume", s.ID}, args...))
+			which = s.ID
 		}
-		return codexTrusted + " " + shellJoin(append([]string{"resume", "--last"}, args...))
+		plain := codexTrusted + " " + shellJoin(append([]string{"resume", which}, args...))
+		if s.Prompt == "" {
+			return plain
+		}
+		// Codex takes one prompt and exits with 2 when the session's
+		// arguments hold another.
+		return codexTrusted + " " + shellJoin(append([]string{"resume", which, s.Prompt}, args...)) +
+			"; rc=$?; if [ $rc -eq 2 ]; then " + plain + "; rc=$?; fi; (exit $rc)"
 	default:
+		if s.Prompt != "" {
+			args = append(args, "--prompt-interactive", s.Prompt)
+		}
 		if s.ID != "" {
 			return shellJoin(append([]string{"agy", "--conversation", s.ID}, args...))
 		}
@@ -345,16 +370,38 @@ func (r repo) conversationPath(tmux string) string {
 	return "/data/work/" + r.name + "/.spot/conversations/" + tmux
 }
 
+// resumeScript prints the ID of the conversation last open in a tmux session,
+// and "working" when its harness was cut off while it worked (spot-term).
+func (r repo) resumeScript(tmux string) string {
+	p := r.conversationPath(tmux)
+	return fmt.Sprintf("cat %s 2>/dev/null; echo; [ ! -e %s ] || echo working", shellQuote(p), shellQuote(p+".working"))
+}
+
+// resumed is s with what resumeScript printed.
+func (s session) resumed(out string) session {
+	for _, f := range strings.Fields(out) {
+		switch {
+		case f == "working":
+			s.Prompt = continuePrompt
+		case validID.MatchString(f):
+			s.ID = f
+		}
+	}
+	return s
+}
+
 // resumeSession is s with the conversation last open in its tmux session: the
 // user may have switched to another one, and several harnesses in a worktree
-// cannot tell theirs apart by which is the most recent.
+// cannot tell theirs apart by which is the most recent. A harness that was
+// cut off while it worked is told to continue.
 func (a *App) resumeSession(r repo, tmux string, s session) (session, error) {
-	out, err := a.remote("cat " + shellQuote(r.conversationPath(tmux)) + " 2>/dev/null || true")
+	out, err := a.remote(r.resumeScript(tmux))
 	if err != nil {
 		return s, fmt.Errorf("read the conversation of %s: %w", tmux, err)
 	}
-	if id := strings.TrimSpace(out); validID.MatchString(id) {
-		s.ID = id
+	s = s.resumed(out)
+	if s.Prompt != "" && s.Harness != "shell" {
+		a.say("%s was cut off while it was working; telling it to continue", s.Harness)
 	}
 	return s, nil
 }

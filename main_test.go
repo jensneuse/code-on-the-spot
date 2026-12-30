@@ -45,6 +45,15 @@ func TestSessionCommand(t *testing.T) {
 	assert.Equal(t, `opencode --standalone --session ses_1 --dangerously-skip-permissions -p hi`, oc.command(true))
 	assert.Equal(t, `opencode --standalone --session ses_1 --auto`, session{Harness: "opencode", ID: "ses_1", Args: []string{"--auto"}}.command(true))
 
+	// A harness that was cut off while it worked resumes with a prompt.
+	claude.Prompt, codex.Prompt, agy.Prompt, oc.Prompt = "go on", "go on", "go on", "go on"
+	assert.Equal(t, `claude --resume 1234 'go on' --dangerously-skip-permissions --model 'opus 5'; rc=$?; if [ $rc -gt 0 ] && [ $rc -lt 128 ]; then claude --session-id 1234 --dangerously-skip-permissions --model 'opus 5'; rc=$?; fi; (exit $rc)`, claude.command(true))
+	const trusted = `codex -c "projects={\"$PWD\"={trust_level=\"trusted\"}}"`
+	assert.Equal(t, trusted+` resume --last 'go on' --dangerously-bypass-approvals-and-sandbox -m o3; rc=$?; if [ $rc -eq 2 ]; then `+
+		trusted+` resume --last --dangerously-bypass-approvals-and-sandbox -m o3; rc=$?; fi; (exit $rc)`, codex.command(true))
+	assert.Equal(t, `agy --conversation 1234 --dangerously-skip-permissions --model carbon --prompt-interactive 'go on'`, agy.command(true))
+	assert.Equal(t, `opencode --standalone --session ses_1 --dangerously-skip-permissions -p hi --prompt 'go on'`, oc.command(true))
+
 	// A mode the user chose replaces yolo mode.
 	assert.Equal(t, `claude --session-id 1 --permission-mode plan`, session{Harness: "claude", ID: "1", Args: []string{"--permission-mode", "plan"}}.command(false))
 	assert.Equal(t, `codex -c "projects={\"$PWD\"={trust_level=\"trusted\"}}" -s read-only`, session{Harness: "codex", Args: []string{"-s", "read-only"}}.command(false))

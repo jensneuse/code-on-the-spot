@@ -94,3 +94,36 @@ print(json.dumps([
 	require.NoError(t, err, string(out))
 	assert.Equal(t, `["3", null, "`+own+`", "", "`+own+`", "", "`+own+`", ""]`, strings.TrimSpace(string(out)))
 }
+
+// TestResumeWorking runs spot-term from the startup script around a harness
+// that reports its state, and resumes the session from what is left.
+func TestResumeWorking(t *testing.T) {
+	const id = "01a28e80-4d25-7881-a67e-2a9e01c113dd"
+	const report = `printf '\033]7501;state=%s\033\\' `
+	for _, tc := range []struct {
+		name, harness, system string
+		prompt                string
+	}{
+		{"killed while working", report + "working; kill -9 $$", "running", continuePrompt},
+		{"killed while waiting", report + "working; " + report + "idle; kill -9 $$", "running", ""},
+		{"stops working in the shutdown", report + "working; " + report + "idle; exit 0", "stopping", continuePrompt},
+		{"quits", report + "working; exit 0", "running", ""},
+		{"never worked", report + "idle; kill -9 $$", "running", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := diskEnv{t, t.TempDir()}
+			e.write("bin/tmux", "#!/bin/sh\necho repo-s\n")
+			e.write("bin/systemctl", "#!/bin/sh\necho "+tc.system+"\n")
+			e.write("data/work/repo/.spot/conversations/repo-s", id+"\n")
+			s := strings.NewReplacer("/data/work", e.dir+"/data/work", "/run/spot", e.dir+"/run/spot")
+			e.write("spot-term", s.Replace(vmScript(t, "/usr/local/bin/spot-term")))
+			cmd := exec.Command("python3", filepath.Join(e.dir, "spot-term"), "sh", "-c", tc.harness)
+			cmd.Env = append(os.Environ(), "PATH="+e.dir+"/bin:"+os.Getenv("PATH"), "SPOT_REPO=repo", "TMUX_PANE=%7")
+			_ = cmd.Run() // the harness's status
+
+			out, err := exec.Command("sh", "-c", s.Replace(repo{name: "repo"}.resumeScript("repo-s"))).Output()
+			require.NoError(t, err)
+			assert.Equal(t, session{Harness: "claude", ID: id, Prompt: tc.prompt}, session{Harness: "claude", ID: "old"}.resumed(string(out)))
+		})
+	}
+}
