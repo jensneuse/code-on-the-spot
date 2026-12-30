@@ -49,10 +49,12 @@ func (e diskEnv) age(name string, d time.Duration) {
 func (e diskEnv) run(interpreter, script, stdin string, args ...string) string {
 	e.t.Helper()
 	s := vmScript(e.t, "/usr/local/bin/"+script)
+	// In one pass: e.dir may itself be under /tmp.
+	var paths []string
 	for _, p := range []string{"/data/work", "/data/cache", "/data/spot-idle.log", "/tmp", "/run/spot"} {
-		s = strings.ReplaceAll(s, p, e.dir+p)
+		paths = append(paths, p, e.dir+p)
 	}
-	e.write("script", s)
+	e.write("script", strings.NewReplacer(paths...).Replace(s))
 	cmd := exec.Command(interpreter, append([]string{filepath.Join(e.dir, "script")}, args...)...)
 	cmd.Env = append(os.Environ(), "PATH="+e.dir+"/bin:"+os.Getenv("PATH"))
 	cmd.Stdin = strings.NewReader(stdin)
