@@ -21,6 +21,8 @@ and it runs only while you use it.
   It has no public IP; outbound traffic goes through Cloud NAT.
 - A persistent `/data` disk that survives stops, preemption and recreating the VM.
   It holds bare git mirrors, worktrees, `GOCACHE`, `GOMODCACHE`, the golangci-lint and npm caches, and Docker's data.
+- 16 GB of swap in `/data/swapfile`, so a memory spike from parallel builds or browser tests slows the VM down instead of killing agents.
+  Every boot makes it anew; with less than 26 GB free on `/data` the VM runs without swap.
 - `GOFLAGS=-trimpath` on the VM.
   Without it Go keys build cache entries by each package's absolute directory,
   so every worktree would compile and store the whole repository again.
@@ -233,7 +235,8 @@ spot secret rm GEMINI_API_KEY
 
 Every spot command copies the global secrets, and those of the repository it runs in, over SSH and through stdin
 to `/run/spot/env/global` and `/run/spot/env/<repo>` on the VM:
-RAM in the `spot` user's mode 700 `/run/spot`, gone on every stop, never on the data disk, in git or on a command line.
+RAM in the `spot` user's mode 700 `/run/spot`, gone on every stop, never in git or on a command line.
+`/run/spot` is a tmpfs that is never swapped out; the memory of programs that hold a secret can be (see [Security](#security)).
 `spot secret set` and `rm` copy them at once when the VM is running.
 Login shells export them: the harness's, `spot ssh <session>` and `spot run`, which find the repository by `SPOT_REPO`
 or by a working directory under `/data/work/<repo>/`.
@@ -544,6 +547,8 @@ Accepted trade-offs:
 - Secrets are exported to the sessions, global ones to every session on every VM, so any code an agent runs there can read and send them,
   and every session on the same VM can read every repository's file in `/run/spot/env`.
   Store keys scoped to what the agent needs, with spending limits where the provider offers them.
+- The VM's swap file is on `/data`, so memory of a program that holds a token or secret, such as its environment, can reach that disk.
+  It stays there while the VM is stopped, until the next boot makes the swap file anew.
 - While a terminal is attached, every image copied on the Mac reaches the VM's X clipboard, where anything running on the VM can read it.
 - Ports forwarded to the Mac are reachable by every account on the Mac (TCP loopback has no owner check); spot assumes a single-user Mac.
 - `.worktreeinclude` in the checked-out branch decides which ignored files are copied to the VM.

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs as root on every boot of the spot VM (GCE startup-script).
-# Mounts the persistent /data disk, installs toolchains on first boot,
+# Mounts the persistent /data disk, adds swap, installs toolchains on first boot,
 # and installs the idle watchdog. Writes /run/spot/ready when done.
 set -euo pipefail
 # tee -p keeps logging to the file when the console pipe breaks (journald restarts).
@@ -35,6 +35,22 @@ mkdir -p /data/git /data/work /data/cache /data/docker
 chown spot:spot /data/git /data/work /data/cache
 chmod 700 /data/git /data/work /data/cache
 
+# swap: 16 GB that absorb memory spikes, so parallel builds and browser tests do
+# not get agents killed. Made anew on every boot, which discards the pages of the
+# last one. Without enough free space (16 GB and 10 GB to spare) the VM runs without.
+swap=/data/swapfile
+if ! swapon --show=NAME --noheadings | grep -qxF "$swap"; then
+  rm -f "$swap"
+  if [ "$(df --output=avail -k /data | tail -1)" -lt $((26 << 20)) ]; then
+    echo "no swap: less than 26 GB free on /data"
+  else
+    { (umask 077; fallocate -l 16G "$swap") && mkswap "$swap" && swapon "$swap"; } || { echo "swap failed"; rm -f "$swap"; }
+  fi
+fi
+
+# The GitHub token and the secrets live here: a tmpfs of its own, since pages of
+# /run may be swapped out to /data.
+[ -d /run/spot ] || { mkdir /run/spot; mount -t tmpfs -o noswap,nosuid,nodev,size=20%,mode=700 tmpfs /run/spot; }
 install -d -o spot -g spot -m 700 /run/spot
 install -d -m 1777 /run/spot/jobs
 date +%s > /run/spot/last-active

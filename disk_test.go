@@ -161,3 +161,46 @@ func TestSpotPrune(t *testing.T) {
 		})
 	}
 }
+
+// TestSwap runs the swap block of the startup script.
+func TestSwap(t *testing.T) {
+	data, err := os.ReadFile("vm/startup.sh")
+	require.NoError(t, err)
+	_, rest, ok := strings.Cut(string(data), "\nswap=/data/swapfile\n")
+	require.True(t, ok)
+	block, _, ok := strings.Cut(rest, "\nfi\n")
+	require.True(t, ok)
+
+	for _, tc := range []struct {
+		name, active, availKB, mkswap string
+		out, calls                    string
+		file                          bool
+	}{
+		{name: "new boot", availKB: "27262976", mkswap: "exit 0", calls: "fallocate -l 16G F\nmkswap F\nswapon F\n", file: true},
+		{name: "already on", active: "F", availKB: "27262976", mkswap: "exit 0", file: true},
+		{name: "little space", availKB: "27262975", mkswap: "exit 0", out: "no swap: less than 26 GB free on /data\n"},
+		{name: "mkswap fails", availKB: "27262976", mkswap: "exit 1", out: "swap failed\n", calls: "fallocate -l 16G F\nmkswap F\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := diskEnv{t, t.TempDir()}
+			swap := filepath.Join(e.dir, "swapfile")
+			e.write("swapfile", "last boot")
+			e.write("calls", "")
+			log := "echo \"${0##*/} $*\" >> '" + e.dir + "/calls'\n"
+			e.write("bin/swapon", "#!/bin/sh\ncase $1 in --show*) echo '"+strings.ReplaceAll(tc.active, "F", swap)+"'; exit ;; esac\n"+log)
+			e.write("bin/df", "#!/bin/sh\necho Avail; echo "+tc.availKB+"\n")
+			e.write("bin/fallocate", "#!/bin/sh\n"+log+": > \"$3\"\n")
+			e.write("bin/mkswap", "#!/bin/sh\n"+log+tc.mkswap+"\n")
+			cmd := exec.Command("bash", "-c", "set -euo pipefail\nswap='"+swap+"'\n"+block+"\nfi\n")
+			cmd.Env = append(os.Environ(), "PATH="+e.dir+"/bin:"+os.Getenv("PATH"))
+			out, err := cmd.Output()
+			require.NoError(t, err)
+			assert.Equal(t, tc.out, string(out))
+			calls, err := os.ReadFile(filepath.Join(e.dir, "calls"))
+			require.NoError(t, err)
+			assert.Equal(t, tc.calls, strings.ReplaceAll(string(calls), swap, "F"))
+			_, err = os.Stat(swap)
+			assert.Equal(t, tc.file, err == nil)
+		})
+	}
+}
