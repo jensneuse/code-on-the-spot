@@ -39,7 +39,7 @@ chmod 700 /data/git /data/work /data/cache
 # not get agents killed. Made anew on every boot, which discards the pages of the
 # last one. Without enough free space (16 GB and 10 GB to spare) the VM runs without.
 swap=/data/swapfile
-if ! swapon --show=NAME --noheadings | grep -qxF "$swap"; then
+if ! grep -qxF "$swap" <<< "$(swapon --show=NAME --noheadings)"; then
   rm -f "$swap"
   if [ "$(df --output=avail -k /data | tail -1)" -lt $((26 << 20)) ]; then
     echo "no swap: less than 26 GB free on /data"
