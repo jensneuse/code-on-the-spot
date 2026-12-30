@@ -23,6 +23,7 @@ and it runs only while you use it.
   It holds bare git mirrors, worktrees, `GOCACHE`, `GOMODCACHE`, the golangci-lint and npm caches, and Docker's data.
 - 16 GB of swap in `/data/swapfile`, so a memory spike from parallel builds or browser tests slows the VM down instead of killing agents.
   Every boot makes it anew; with less than 26 GB free on `/data` the VM runs without swap.
+  When memory runs out anyway, only the process the kernel kills ends, not the rest of its tmux pane (`OOMPolicy=continue`).
 - `GOFLAGS=-trimpath` on the VM.
   Without it Go keys build cache entries by each package's absolute directory,
   so every worktree would compile and store the whole repository again.

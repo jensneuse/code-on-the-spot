@@ -48,6 +48,12 @@ if ! swapon --show=NAME --noheadings | grep -qxF "$swap"; then
   fi
 fi
 
+# tmux runs each pane in a systemd scope of its own. By default systemd stops the
+# whole scope, and the harness with it, when the kernel kills any process in it
+# for lack of memory, such as a test browser.
+mkdir -p /etc/systemd/user/tmux-spawn-.scope.d
+printf '[Scope]\nOOMPolicy=continue\n' > /etc/systemd/user/tmux-spawn-.scope.d/oom.conf
+
 # The GitHub token and the secrets live here: a tmpfs of its own, since pages of
 # /run may be swapped out to /data.
 [ -d /run/spot ] || { mkdir /run/spot; mount -t tmpfs -o noswap,nosuid,nodev,size=20%,mode=700 tmpfs /run/spot; }
