@@ -190,7 +190,12 @@ You run on a GCP VM that spot manages, in a git worktree of your own session; th
   When a key is missing, ask the user to run `spot secret set <NAME>` on the Mac in this repository
   (with `--global` for every session).
 - Other sessions share this VM and its ports. Before starting a server, check that its port is free (`ss -ltnp`),
-  and pick another port if another session holds it; never stop another session'"'"'s processes.'
+  and pick another port if another session holds it; never stop another session'"'"'s processes.
+- The disks are small and shared; when one is full, every agent on the VM crashes. Clean up as you go:
+  once a step is done, and before you finish, delete the build outputs, test binaries, logs, downloads, clones, extra worktrees
+  and Docker volumes you made for it. Put temporary files in one directory of your own, so that you can delete it whole.
+  `spot-disk` lists what takes the space, and `spot-disk free` empties old caches.
+  A hook of spot'"'"'s tells you when a disk runs low ("spot: the disk ..."): act on it before you go on.'
 for g in ~/.claude/CLAUDE.md ~/.codex/AGENTS.md ~/.gemini/GEMINI.md ~/.config/opencode/AGENTS.md; do
   mkdir -p "$(dirname "$g")"
   # spot sync-config puts the user's own instructions from the Mac in
@@ -201,6 +206,15 @@ for g in ~/.claude/CLAUDE.md ~/.codex/AGENTS.md ~/.gemini/GEMINI.md ~/.config/op
   fi
 done
 jq --arg c "$cua" '.mcpServers["cua-driver"] = {command: $c, args: ["mcp", "--socket", "/run/spot/cua-driver.sock"]}' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+# Before each tool call (agy: model call) spot-disk tells the agent when a
+# disk runs low. Codex has its hook in /etc/codex/requirements.toml.
+c=~/.claude/settings.json
+[ -s "$c" ] || echo '{}' > "$c"
+jq '.hooks.PreToolUse = [(.hooks.PreToolUse // [])[] | select(any(.hooks[]?; .command == "/usr/local/bin/spot-disk hook claude") | not)]
+  + [{matcher: "*", hooks: [{type: "command", command: "/usr/local/bin/spot-disk hook claude", timeout: 10}]}]' "$c" > "$c.tmp" && mv "$c.tmp" "$c"
+h=~/.gemini/config/hooks.json
+[ -s "$h" ] || echo '{}' > "$h"
+jq '.["spot-disk"] = {PreInvocation: [{type: "command", command: "/usr/local/bin/spot-disk hook agy", timeout: 10}]}' "$h" > "$h.tmp" && mv "$h.tmp" "$h"
 o=~/.config/opencode/opencode.json
 [ -s "$o" ] || echo '{}' > "$o"
 jq --arg c "$cua" '.mcp.servers["cua-driver"] = {type: "local", command: [$c, "mcp", "--socket", "/run/spot/cua-driver.sock"]}' "$o" > "$o.tmp" && mv "$o.tmp" "$o"
@@ -833,6 +847,163 @@ for name, s in sorted(sessions.items(), key=lambda kv: kv[1].get("time", "")):
 EOF
 chmod 755 /usr/local/bin/spot-info
 
+# spot-prune frees what is safe to delete without asking. Most of a full
+# disk is what agents built, cloned and downloaded, and only they know what
+# is still needed: their hooks tell them when a disk runs low.
+cat > /usr/local/bin/spot-disk <<'EOF'
+#!/usr/bin/python3
+# spot-disk: what takes the space on this VM, for the agent to clean up.
+# spot-disk free: runs spot-prune now, which empties old caches.
+# spot-disk hook claude|codex|agy: the harnesses' hook before a tool or model
+# call; tells the agent when a disk runs low, and not again for a while.
+import glob, json, os, re, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+
+DISKS = ("/", "/data")
+LOW, CRITICAL = 85, 95
+REPEAT = {LOW: 30 * 60, CRITICAL: 5 * 60}
+STATE = "/run/spot/disk"
+WORK = "/data/work"
+CACHE = "/data/cache"
+TMP = "/tmp"
+SPOT_CACHES = {"go-build", "golangci-lint", "gomod", "gopath", "npm"}
+
+
+def usage(disk):
+    """Used percent and free GB."""
+    out = subprocess.run(["df", "--output=pcent,avail", disk], capture_output=True, text=True).stdout
+    percent, avail = out.splitlines()[-1].split()
+    return int(percent.rstrip("%")), int(avail) >> 20
+
+
+def notice(conversation):
+    """The message for this conversation, or nothing."""
+    (used, free), disk = max((usage(d), d) for d in DISKS)
+    if used < LOW or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", conversation):
+        return ""
+    level = CRITICAL if used >= CRITICAL else LOW
+    path = f"{STATE}/{conversation}"
+    try:
+        with open(path) as f:
+            told = int(f.read())
+        if level <= told and time.time() - os.path.getmtime(path) < REPEAT[level]:
+            return ""
+    except (OSError, ValueError):
+        pass
+    os.makedirs(STATE, exist_ok=True)
+    with open(path, "w") as f:
+        f.write(str(level))
+    run = "Stop what you are doing and run" if level == CRITICAL else "Run"
+    return (f"spot: the disk {disk} of this VM is {used}% full ({free}G free). When it is full, builds fail and the coding agents "
+            f"on this VM crash. {run} `spot-disk` now: it lists what takes the space. Delete what you created and no longer need, "
+            "and generated files in your own worktree that can be made again (build outputs, test binaries, logs), whoever made them. "
+            "Then go on with your task, and tell the user in your answer what you deleted and which large files you left.")
+
+
+def hook(harness):
+    event = json.load(sys.stdin)
+    text = notice(event.get("conversationId" if harness == "agy" else "session_id") or "")
+    if harness == "agy":
+        print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": text}}]} if text else {}))
+    elif text:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": event["hook_event_name"], "additionalContext": text}}))
+
+
+def sizes(args):
+    """du's (MB, path), largest first; what it found within a minute."""
+    try:
+        out = subprocess.run(["du", "-xm", *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60).stdout
+    except subprocess.TimeoutExpired as e:
+        out = e.stdout or b""
+    rows = [line.split("\t", 1) for line in out.decode("utf-8", "replace").splitlines() if "\t" in line]
+    return sorted(((int(mb), path) for mb, path in rows), reverse=True)
+
+
+def show(title, rows, skip=()):
+    rows = [(mb, p) for mb, p in rows if mb >= 50 and p not in skip][:12]
+    if not rows:
+        return
+    print(f"\n{title}")
+    for mb, path in rows:
+        try:
+            days = int((time.time() - os.path.getmtime(path)) / 86400)
+        except OSError:
+            continue
+        print(f"  {mb / 1024:6.1f}G  {'changed today' if days < 1 else f'unchanged for {days}d'}  {path}")
+
+
+def report():
+    for d in DISKS:
+        used, free = usage(d)
+        print(f"{d}: {used}% used, {free}G free")
+    m = re.match(re.escape(WORK) + r"/([^/]+)/([^/]+)", os.getcwd())
+    repo = os.environ.get("SPOT_REPO") or (m[1] if m else "")
+    worktree = os.environ.get("SPOT_WORKTREE") or (m[0] if m else "")
+    beside = []
+    if repo:
+        # Sessions have a state file; spot-gc looks after them and spot run's.
+        sessions = {os.path.basename(f)[:-5] for f in glob.glob(f"{WORK}/{repo}/.spot/*.json")}
+        beside = [p for p in glob.glob(f"{WORK}/{repo}/*") if os.path.basename(p) not in sessions
+                  and not re.match(r"run-[0-9a-f]{8}", os.path.basename(p))]
+    caches = [p for p in glob.glob(f"{CACHE}/*") if os.path.basename(p) not in SPOT_CACHES]
+    jobs = {"tree": ["-d2", worktree] if worktree else None, "tmp": ["-d1", TMP],
+            "beside": ["-s", *beside] if beside else None, "caches": ["-s", *caches] if caches else None}
+    with ThreadPoolExecutor() as pool:
+        found = {k: pool.submit(sizes, a) for k, a in jobs.items() if a}
+    found = {k: f.result() for k, f in found.items()}
+    show("Your worktree (generated files can go, whoever made them; never uncommitted work)", found.get("tree", []), {worktree})
+    show("Shared temporary files", found["tmp"], {TMP})
+    show("Next to the sessions of this repository, made by agents and cleaned up by nobody else", found.get("beside", []))
+    show("In the shared cache folder, made by agents", found.get("caches", []))
+    try:
+        docker = subprocess.run(["docker", "system", "df"], capture_output=True, text=True, timeout=30).stdout
+        if docker:
+            print("\nDocker\n" + "".join(f"  {line}\n" for line in docker.splitlines()), end="")
+    except subprocess.TimeoutExpired:
+        pass
+    print("""
+Delete what you (or your subagents) created and no longer need: build outputs, test binaries, logs, dumps, downloads,
+clones, extra worktrees (`git worktree remove`), and your own Docker containers, images and volumes.
+In your own worktree, also delete generated files that can be made again, whoever made them, unless the user asked to keep them.
+Leave everything else, even when it looks old: name it and its size to the user in your answer.
+`spot-disk free` empties old build caches and other leftovers that are safe to delete.""")
+
+
+def free():
+    subprocess.run(["sudo", "systemctl", "start", "spot-prune.service"], check=True)
+    for d in DISKS:
+        used, left = usage(d)
+        print(f"{d}: {used}% used, {left}G free")
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        report()
+    elif args == ["free"]:
+        free()
+    elif len(args) == 2 and args[0] == "hook" and args[1] in ("claude", "codex", "agy"):
+        hook(args[1])
+    else:
+        sys.exit("usage: spot-disk [free]")
+
+
+if __name__ == "__main__":
+    main()
+EOF
+chmod 755 /usr/local/bin/spot-disk
+# Codex runs hooks from here without asking the user to trust them.
+mkdir -p /etc/codex
+cat > /etc/codex/requirements.toml <<'EOF'
+[[hooks.PreToolUse]]
+matcher = "*"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "/usr/local/bin/spot-disk hook codex"
+timeout = 10
+EOF
+
 cat > /usr/local/bin/spot-send <<'EOF'
 #!/bin/bash
 # spot-send PATH...: copy files to the user's Mac. Each file, or folder as a
@@ -967,6 +1138,13 @@ fi
 if [ -n "$(md project/attributes/spot-budget-exceeded)" ]; then
   log "budget exceeded, powering off"; systemctl poweroff; exit
 fi
+# A disk can fill up between the hourly runs of spot-prune.
+for d in / /data; do
+  use=$(df --output=pcent "$d" | tail -1 | tr -dc 0-9)
+  if [ "$use" -ge 90 ] && [ -z "$(find /run/spot/last-prune -mmin -10 2>/dev/null)" ]; then
+    log "$d at ${use}%, cleaning up"; systemctl start --no-block spot-prune.service; break
+  fi
+done
 reason=""
 for f in /run/spot/jobs/*; do
   [ -e "$f" ] && kill -0 "${f##*/}" 2>/dev/null && reason="job ${f##*/}" && break
@@ -1105,25 +1283,44 @@ for m in /data/git/*.git; do [ -d "$m" ] && git -C "$m" worktree prune; done
 EOF
 chmod 755 /usr/local/bin/spot-gc
 
-# Keep caches bounded: Go and golangci-lint only drop entries unused for ~5 days.
-# spot-prune [idle]: bounds what /data keeps. Hourly and before every idle
-# power-off it removes empty sessions (spot-gc), Go build and lint cache
-# entries and Docker images unused for 3 days; the module and npm caches
-# stay warm. Above 80% use it empties the build caches and all unused
+# spot-prune [idle]: bounds what the disks keep. Hourly, before every idle
+# power-off, and when spot-idle finds a disk 90% full, it removes empty
+# sessions (spot-gc), Go build and lint cache entries and Docker images
+# unused for 3 days, and the work directories killed go commands left in
+# /tmp; the module and npm caches stay warm. Above 80% use of /data it drops
+# older cache entries, and above 90% the whole build caches and all unused
 # Docker data.
 cat > /usr/local/bin/spot-prune <<'EOF'
 #!/bin/bash
+touch /run/spot/last-prune
+use() { df --output=pcent "$1" 2>/dev/null | tail -1 | cut -d% -f1 | tr -dc 0-9; }
+log() { echo "$(date -Is) $*" >> /data/spot-idle.log; }
 sudo -u spot -H /usr/local/bin/spot-gc
-find /data/cache/go-build /data/cache/golangci-lint -type f -atime +3 -delete 2>/dev/null
+caches=(/data/cache/go-build /data/cache/golangci-lint)
+find "${caches[@]}" -type f -atime +3 -delete 2>/dev/null
+# A go command removes its work directory when it ends, unless it is killed.
+for d in /tmp/go-build*; do
+  [ -n "$(find "$d" -maxdepth 0 -type d -mmin +120 2>/dev/null)" ] || continue
+  readlink /proc/[0-9]*/exe /proc/[0-9]*/cwd 2>/dev/null | grep -qF "$d/" && continue
+  rm -rf "$d"
+done
 docker image prune -af --filter until=72h >/dev/null 2>&1
 docker builder prune -af --filter until=72h >/dev/null 2>&1
-use=$(df --output=pcent /data 2>/dev/null | tail -1 | tr -dc 0-9)
-[[ "$use" =~ ^[0-9]+$ ]] && [ "$use" -ge 80 ] || exit 0
+before=$(use /data)
+[ "${before:-0}" -ge 80 ] || exit 0
+# Go renews the time of an entry it uses once that is an hour old, so a
+# running build needs none that is older than two.
+for age in 1440 360 120; do
+  [ "$(use /data)" -ge 80 ] || break
+  find "${caches[@]}" -type f -mmin "+$age" -delete 2>/dev/null
+done
+log "/data at ${before}%, dropped old build cache entries, now $(use /data)%"
+[ "$(use /data)" -ge 90 ] || exit 0
 # Never under a running build: it would lose cache entries it is writing.
 for f in /run/spot/jobs/*; do [ -e "$f" ] && kill -0 "${f##*/}" 2>/dev/null && exit 0; done
-echo "$(date -Is) /data at ${use}%, emptying build caches" >> /data/spot-idle.log
 rm -rf /data/cache/go-build/* /data/cache/golangci-lint/*
 docker system prune -af >/dev/null 2>&1
+log "emptied the build caches, /data now $(use /data)%"
 EOF
 chmod 755 /usr/local/bin/spot-prune
 cat > /etc/systemd/system/spot-prune.service <<'EOF'

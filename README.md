@@ -32,10 +32,14 @@ and it runs only while you use it.
   Its screen output does not count, since harnesses redraw while they wait; output of other programs in tmux does.
   As a safety net against anything that fakes activity, it also powers off `max_hours` (24) after the last keystroke,
   so unattended agents can work through the night.
-- Before every idle power-off, and hourly, `spot-prune` removes empty sessions and Go build cache, golangci-lint cache
-  and Docker images created more than 3 days ago that no container uses; the Go module and npm caches stay warm.
-  Above 80% disk use, and while no `spot run` job is running, it empties the build caches and all unused Docker images,
+- Before every idle power-off, hourly, and within a minute when the boot disk or `/data` is 90% full (at most every 10 minutes),
+  `spot-prune` removes empty sessions, Go build cache, golangci-lint cache
+  and Docker images created more than 3 days ago that no container uses,
+  and the `/tmp/go-build*` directories that killed `go` commands left more than 2 hours ago; the Go module and npm caches stay warm.
+  Above 80% use of `/data` it drops build cache entries unused for a day, then 6, then 2 hours, until it is below 80%.
+  Above 90%, and while no `spot run` job is running, it empties the build caches and all unused Docker images,
   containers and networks. Docker volumes are kept.
+- The agents clean up the rest, see [Disk space](#disk-space).
 - The GitHub token from `gh auth token` is copied into `/run` (RAM) on every connect,
   so agents on the VM can fetch, push and open pull requests.
   The VM has no Google service account.
@@ -243,6 +247,25 @@ Tools that read only a `.env` file can still use `.worktreeinclude` (see Session
 where it stays with the worktree; prefer `spot secret` and let the agent write a git-ignored `.env` only when a tool needs one.
 Secrets stay out of Google Cloud: the VM has no service account, so Secret Manager would need a credential on the VM
 that outlives every key it guards.
+
+### Disk space
+
+A full disk crashes every agent on the VM, and most of what fills it is what agents built, cloned and downloaded.
+`spot-prune` (see [How it works](#how-it-works)) deletes only what is safe to delete; the agents are asked to delete the rest:
+
+- spot's guidance on the VM tells them to delete build outputs, logs, clones and extra worktrees as soon as a step is done.
+- A hook runs `spot-disk hook` before every tool call of Claude Code and Codex and every model call of agy.
+  When the boot disk or `/data` is 85% full, it tells the agent to run `spot-disk`, clean up, and say in its answer what it deleted and left.
+  A conversation hears it again after 30 minutes, or from 95% on every 5 minutes.
+  opencode gets only the guidance.
+- `spot-disk` lists the largest things in the session's worktree, in `/tmp`, and in the folders agents made
+  next to the sessions of the repository and in `/data/cache`, which nothing else cleans up.
+  Agents delete what they created and generated files in their own worktree, and name the rest to you.
+  `spot-disk free` runs `spot-prune` at once.
+
+The hooks are in `~/.claude/settings.json`, `/etc/codex/requirements.toml` (which Codex trusts without asking) and `~/.gemini/config/hooks.json` on the VM.
+Harnesses that were running when the VM got them need a restart.
+`spot status` shows the use of both disks.
 
 ### Harness configuration
 

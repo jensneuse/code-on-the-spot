@@ -35,6 +35,7 @@ Start from the Mac's log, then look at the VM the session runs on.
   `msg="outbox download"` in the Mac's log records each file that arrived.
   `spot-info <repo>` prints the sessions with their conversation IDs and transcripts.
 - `/run/spot/agents/<pane>` holds each harness's reported state (`working` or `idle`), which the idle watchdog reads.
+- `spot ssh spot-disk` lists what fills the disks; `/run/spot/disk/<conversation>` holds the level (85 or 95) its hook last told a conversation.
 - VM logs: `/data/spot-idle.log` (idle decisions and stops, disk cleanup), `journalctl -t spot-gc` (session cleanup),
   `/var/log/spot-startup.log` (the boot script), `journalctl -u ssh` (sshd); read them with `spot ssh`.
 - Ports: `spot ssh ss -Hltnp` lists what listens on the VM and which process owns it;
@@ -61,7 +62,7 @@ Start from the Mac's log, then look at the VM the session runs on.
 - `vm.go`, `gcp.go`: creating, starting and stopping the VM, SSH config, network and firewall checks.
 - `replaced.go`: lets the new binary do the Keychain work for a `spot` that was running when it was rebuilt.
 - `auth.go`, `iap.go`, `keychain_*.go`: the service account key, access tokens and the IAP tunnel.
-- `vm/startup.sh`: the VM's startup script (installs, `spot-term`, `spot-send`, `spot-browser`, `spot-click`, `spot-info`, `spot-conversations`, `spot-exec`, `spot-run`, `spot-idle`, `spot-gc`, `spot-prune`).
+- `vm/startup.sh`: the VM's startup script (installs, `spot-term`, `spot-send`, `spot-browser`, `spot-click`, `spot-info`, `spot-disk`, `spot-conversations`, `spot-exec`, `spot-run`, `spot-idle`, `spot-gc`, `spot-prune`).
 - `dedicated.go`: dedicated VMs, one per `--dedicated` session.
 - `cleanup.go`: the daily background `spot sweep`, which finishes and deletes dedicated VMs stopped for over 7 days.
 - `helpers.go`: harnesses next to a session's own, each its own tmux session `<repo>-<name>~<harness>-<n>`.

@@ -475,7 +475,7 @@ func (a *App) status(ctx context.Context) error {
 	if err := a.pinHostKeys(ctx, inst); err != nil {
 		return err
 	}
-	out, err := a.remote(`uptime; df -h --output=size,used,avail,pcent /data | tail -1 | sed 's/^/data: /'; ` +
+	out, err := a.remote(`uptime; df -h --output=size,used,avail,pcent / | tail -1 | sed 's/^/boot: /'; df -h --output=size,used,avail,pcent /data | tail -1 | sed 's/^/data: /'; ` +
 		`du -sh /data/cache/go-build 2>/dev/null | sed 's/^/go build cache: /'; ` +
 		`ls /run/spot/jobs | wc -l | sed 's/^/running jobs: /'; tmux ls 2>/dev/null || echo 'no sessions'`)
 	fmt.Print(out)
