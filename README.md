@@ -151,6 +151,7 @@ Without a record, Claude resumes by the session ID spot chose at launch, and Cod
 opencode always resumes by the ID spot chose.
 An agent that was working when it was cut off (preemption, `spot restart`, a kill) gets a prompt with the resume that tells it
 what happened and to continue; one that was waiting for you resumes silently.
+opencode only fills its input with that prompt, so spot presses Enter in its pane.
 `spot-term` keeps that on `/data`, as `<tmux session>.working` next to the conversation record, from the harness's own status reports.
 `spot shell` runs a login bash in the session instead of a harness.
 `exit` ends it like a harness exit, and a resumed session starts a new shell.

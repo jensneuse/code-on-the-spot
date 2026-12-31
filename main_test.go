@@ -52,7 +52,10 @@ func TestSessionCommand(t *testing.T) {
 	assert.Equal(t, trusted+` resume --last 'go on' --dangerously-bypass-approvals-and-sandbox -m o3; rc=$?; if [ $rc -eq 2 ]; then `+
 		trusted+` resume --last --dangerously-bypass-approvals-and-sandbox -m o3; rc=$?; fi; (exit $rc)`, codex.command(true))
 	assert.Equal(t, `agy --conversation 1234 --dangerously-skip-permissions --model carbon --prompt-interactive 'go on'`, agy.command(true))
-	assert.Equal(t, `opencode --standalone --session ses_1 --dangerously-skip-permissions -p hi --prompt 'go on'`, oc.command(true))
+	// opencode only fills its input with the prompt; Enter submits it.
+	assert.Equal(t, `(n=0; for _ in $(seq 60); do sleep 1; [ "$(cat "/run/spot/agents/${TMUX_PANE#%}" 2>/dev/null)" != working ] && [ $n -lt 5 ] || break; `+
+		`if tmux capture-pane -p -t "$TMUX_PANE" | grep -F 'go on' >/dev/null; then tmux send-keys -t "$TMUX_PANE" Enter; n=$((n+1)); fi; done) & `+
+		`opencode --standalone --session ses_1 --dangerously-skip-permissions -p hi --prompt 'go on'`, oc.command(true))
 
 	// A mode the user chose replaces yolo mode.
 	assert.Equal(t, `claude --session-id 1 --permission-mode plan`, session{Harness: "claude", ID: "1", Args: []string{"--permission-mode", "plan"}}.command(false))

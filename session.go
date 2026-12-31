@@ -111,10 +111,12 @@ func (s session) command(resume bool) string {
 		// first prompt: a resume needs nothing else. --standalone gives the
 		// session a server of its own instead of the shared background
 		// service, which a stale server on its fixed port would block.
+		submit := ""
 		if resume && s.Prompt != "" {
 			args = append(args, "--prompt", s.Prompt)
+			submit = opencodeSubmit(s.Prompt)
 		}
-		return shellJoin(append([]string{"opencode", "--standalone", "--session", s.ID}, args...))
+		return submit + shellJoin(append([]string{"opencode", "--standalone", "--session", s.ID}, args...))
 	}
 	if !resume {
 		if s.Harness == "claude" {
@@ -163,6 +165,16 @@ func (s session) command(resume bool) string {
 		}
 		return shellJoin(append([]string{"agy", "--continue"}, args...))
 	}
+}
+
+// opencodeSubmit presses Enter in opencode's pane once the prompt is on the
+// screen: in an existing session opencode only fills its input with --prompt.
+// It presses up to five times until opencode reports that it works, in case
+// opencode was not ready for the first; Enter does nothing on an empty input.
+func opencodeSubmit(prompt string) string {
+	start := prompt[:min(len(prompt), 40)]
+	return `(n=0; for _ in $(seq 60); do sleep 1; [ "$(cat "/run/spot/agents/${TMUX_PANE#%}" 2>/dev/null)" != working ] && [ $n -lt 5 ] || break; ` +
+		`if tmux capture-pane -p -t "$TMUX_PANE" | grep -F ` + shellQuote(start) + ` >/dev/null; then tmux send-keys -t "$TMUX_PANE" Enter; n=$((n+1)); fi; done) & `
 }
 
 func newUUID() string {
